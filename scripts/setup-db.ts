@@ -6,9 +6,12 @@
  * - Uses DATABASE_URL_UNPOOLED for migrations (required for DDL)
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
 import { sql } from "drizzle-orm";
+import { splitSqlStatements } from "../src/db/sql-statements";
 import { seedCategories, seedCoins } from "./seed-data";
 
 async function setupDatabase() {
@@ -148,6 +151,16 @@ async function setupDatabase() {
         PRIMARY KEY (post_id, coin_id)
       );
     `);
+
+    console.log("📋 Applying Mach receiver migration...");
+    const migrationSql = readFileSync(
+      join(process.cwd(), "drizzle", "0002_mach_receiver.sql"),
+      "utf8",
+    );
+    for (const statement of splitSqlStatements(migrationSql)) {
+      await sqlClient.query(statement);
+    }
+    console.log("✅ Mach receiver tables ready\n");
 
     console.log("✅ Schema ready\n");
   } catch (error) {
