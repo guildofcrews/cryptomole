@@ -13,7 +13,11 @@ export function NavLink({ href, children }: NavLinkProps) {
   const isActive = href === "/" ? pathname === "/" : pathname.startsWith(href);
 
   return (
-    <Link href={href} aria-current={isActive ? "page" : undefined}>
+    <Link
+      href={href}
+      className={`cm-nav__link${isActive ? " is-active" : ""}`}
+      aria-current={isActive ? "page" : undefined}
+    >
       {children}
     </Link>
   );

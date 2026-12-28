@@ -160,7 +160,7 @@ export default async function AdvertisePage() {
   const stats = await getStats();
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-6 sm:py-8">
+    <div className="cm-page-shell">
       <header className="mb-12 text-center">
         <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-gradient-to-br from-ui-primary/20 to-purple-500/15 border border-ui-primary/30 flex items-center justify-center">
           <svg

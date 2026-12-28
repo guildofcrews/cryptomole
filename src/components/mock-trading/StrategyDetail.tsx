@@ -11,9 +11,10 @@ import {
   formatPctPnl,
   formatUsdPnl,
   formatWinRate,
-  pnlClass,
+  pnlTone,
 } from "@/lib/trading/format";
 import { AUTH_CHANGED_EVENT } from "@/lib/auth/header";
+import { CoinLogo } from "@/components/CoinLogo";
 import { LocalTime } from "./LocalTime";
 
 type Strategy = {
@@ -50,6 +51,13 @@ type Trade = {
 };
 
 type MethodCoin = { slug: string; name: string | null };
+
+function pnlClass(net: number | null | undefined): string {
+  const tone = pnlTone(net);
+  if (tone === "win") return "cm-up";
+  if (tone === "loss") return "cm-down";
+  return "cm-sub";
+}
 
 export function StrategyDetail({ id }: { id: string }) {
   const router = useRouter();
@@ -162,21 +170,19 @@ export function StrategyDetail({ id }: { id: string }) {
 
   if (error && !strategy) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-8">
-        <p className="text-rose-300">{error}</p>
-        <Link href="/mock-trading" className="text-ui-accent text-sm">
-          Back to mock trading
-        </Link>
+      <div className="cm-main cm-main--tight">
+        <p className="cm-banner cm-banner--error">{error}</p>
+        <Link href="/mock-trading">Back to mock trading</Link>
       </div>
     );
   }
 
   if (!strategy) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-8">
-        <div className="card p-8 text-center">
+      <div className="cm-main cm-main--tight">
+        <div className="cm-card" style={{ textAlign: "center" }}>
           <div className="spinner mx-auto mb-3" />
-          <p className="text-ui-muted text-sm">Loading strategy...</p>
+          <p className="cm-sub">Loading strategy...</p>
         </div>
       </div>
     );
@@ -185,83 +191,81 @@ export function StrategyDetail({ id }: { id: string }) {
   const feeRate = closedTrades.find((trade) => trade.feeRate !== null)?.feeRate ?? 0.001;
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-6 sm:py-8">
-      <Link href="/mock-trading" className="inline-flex text-sm text-ui-muted hover:text-white mb-6">
+    <div className="cm-main cm-main--tight">
+      <Link href="/mock-trading" className="cm-sub">
         Back to mock trading
       </Link>
 
-      <header className="mb-6">
-        <p className="text-xs uppercase tracking-wide text-ui-accent mb-2">{strategy.methodName}</p>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-semibold text-white">{strategy.name}</h1>
-            <p className="text-sm text-ui-muted mt-1 capitalize">{strategy.status}</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {strategy.status === "active" && (
-              <>
-                <button type="button" className="cm-btn cm-btn--secondary" onClick={() => setEditing((value) => !value)}>
-                  Edit
-                </button>
-                <button type="button" className="cm-btn cm-btn--ghost" onClick={() => void stop()}>
-                  Stop
-                </button>
-              </>
-            )}
-            {strategy.status === "stopped" && (
-              <button type="button" className="cm-btn cm-btn--ghost" onClick={() => void remove()}>
-                Delete
+      <header className="cm-pagehead">
+        <div className="cm-pagehead__text">
+          <div className="cm-eyebrow">{strategy.methodName}</div>
+          <h1 className="cm-h1 cm-h1--page">{strategy.name}</h1>
+          <p className="cm-lede" style={{ textTransform: "capitalize" }}>
+            {strategy.status}
+          </p>
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          {strategy.status === "active" && (
+            <>
+              <button type="button" className="cm-btn" onClick={() => setEditing((value) => !value)}>
+                Edit
               </button>
-            )}
-          </div>
+              <button type="button" className="cm-btn" onClick={() => void stop()}>
+                Stop
+              </button>
+            </>
+          )}
+          {strategy.status === "stopped" && (
+            <button type="button" className="cm-btn" onClick={() => void remove()}>
+              Delete
+            </button>
+          )}
         </div>
       </header>
 
-      {error && <div className="card p-4 mb-6 text-sm text-rose-300">{error}</div>}
+      {error && <div className="cm-banner cm-banner--error">{error}</div>}
 
       {editing && strategy.status === "active" && (
-        <div className="card p-5 mb-6">
-          <label className="block text-sm text-ui-muted mb-2">Name</label>
-          <input
-            className="w-full mb-4 rounded-xl bg-[#0d1117] border border-[#30363d] px-3 py-2 text-white"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <div className="grid sm:grid-cols-2 gap-2 mb-4">
-            {availableCoins.map((coin) => {
-              const checked = selected.includes(coin.slug);
-              return (
-                <label key={coin.slug} className="flex items-center gap-2 text-sm text-ui-muted">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() =>
-                      setSelected((current) => {
-                        if (current.includes(coin.slug)) return current.filter((item) => item !== coin.slug);
-                        if (current.length >= 10) return current;
-                        return [...current, coin.slug];
-                      })
-                    }
-                  />
-                  {coin.name ?? coin.slug}
-                </label>
-              );
-            })}
+        <div className="cm-card">
+          <div className="cm-form">
+            <label>
+              Name
+              <input value={name} onChange={(event) => setName(event.target.value)} />
+            </label>
+            <div className="cm-choice-grid">
+              {availableCoins.map((coin) => {
+                const checked = selected.includes(coin.slug);
+                return (
+                  <label key={coin.slug} className={`cm-choice${checked ? " is-checked" : ""}`}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelected((current) => {
+                          if (current.includes(coin.slug)) return current.filter((item) => item !== coin.slug);
+                          if (current.length >= 10) return current;
+                          return [...current, coin.slug];
+                        })
+                      }
+                    />
+                    {coin.name ?? coin.slug}
+                  </label>
+                );
+              })}
+            </div>
+            <button type="button" className="cm-btn cm-btn--primary" onClick={() => void saveEdits()}>
+              Save
+            </button>
           </div>
-          <button type="button" className="cm-btn cm-btn--primary" onClick={() => void saveEdits()}>
-            Save
-          </button>
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2 mb-6">
+      <div className="cm-strategy__meta">
         {strategy.coins.map((coin) => {
           const statusLabel = coinStatusLabel(coin.status);
           return (
-            <span
-              key={coin.slug}
-              className="px-2.5 py-1 rounded-full text-xs bg-white/[0.05] text-ui-muted border border-white/10"
-            >
+            <span key={coin.slug} className="cm-coinpill">
+              <CoinLogo slug={coin.slug} ticker={coin.slug} size="xs" />
               {coin.slug}
               {statusLabel ? ` · ${statusLabel}` : ""}
             </span>
@@ -269,9 +273,12 @@ export function StrategyDetail({ id }: { id: string }) {
         })}
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-8">
+      <div className="cm-kpis">
         <Stat label="Trades" value={String(strategy.totals.trades)} />
-        <Stat label="Wins / losses / flat" value={`${strategy.totals.wins} / ${strategy.totals.losses} / ${strategy.totals.flat}`} />
+        <Stat
+          label="Wins / losses / flat"
+          value={`${strategy.totals.wins} / ${strategy.totals.losses} / ${strategy.totals.flat}`}
+        />
         <Stat label="Win rate" value={formatWinRate(strategy.totals.winRate)} />
         <Stat
           label="Total P&L"
@@ -282,25 +289,25 @@ export function StrategyDetail({ id }: { id: string }) {
         <Stat label="Open trades" value={String(strategy.totals.openTrades)} />
       </div>
 
-      <section className="mb-8">
-        <h2 className="text-lg font-semibold text-white mb-4">Open trades</h2>
+      <section className="cm-section">
+        <h2 className="cm-h2">Open trades</h2>
         {openTrades.length === 0 ? (
-          <div className="card p-5 text-sm text-ui-muted">No open trades.</div>
+          <div className="cm-empty">No open trades.</div>
         ) : (
           <TradeTable trades={openTrades} closed={false} />
         )}
       </section>
 
-      <section className="mb-6">
-        <h2 className="text-lg font-semibold text-white mb-4">Closed trades</h2>
+      <section className="cm-section">
+        <h2 className="cm-h2">Closed trades</h2>
         {closedTrades.length === 0 ? (
-          <div className="card p-5 text-sm text-ui-muted">No closed trades yet.</div>
+          <div className="cm-empty">No closed trades yet.</div>
         ) : (
           <TradeTable trades={closedTrades} closed />
         )}
       </section>
 
-      <p className="text-xs text-ui-muted">
+      <p className="cm-note">
         {formatFeeRate(feeRate)}. Simulated results, not financial advice. Totals use a pretend $1,000
         per trade.
       </p>
@@ -318,56 +325,52 @@ function Stat({
   className?: string;
 }) {
   return (
-    <div className="card p-4">
-      <div className="text-xs text-ui-muted mb-1">{label}</div>
-      <div className={`text-sm font-medium ${className ?? "text-white"}`}>{value}</div>
+    <div className="cm-kpi">
+      <div className="cm-kpi__label">{label}</div>
+      <div className={`cm-kpi__value ${className ?? ""}`}>{value}</div>
     </div>
   );
 }
 
 function TradeTable({ trades, closed }: { trades: Trade[]; closed: boolean }) {
   return (
-    <div className="card overflow-x-auto">
-      <table className="w-full text-sm">
+    <div className="cm-card" style={{ padding: 0, overflowX: "auto" }}>
+      <table className="cm-table">
         <thead>
-          <tr className="text-left text-xs text-ui-muted">
-            <th className="px-4 py-3 font-medium">Coin</th>
-            <th className="px-4 py-3 font-medium">Side</th>
-            <th className="px-4 py-3 font-medium">Entry</th>
-            {closed && <th className="px-4 py-3 font-medium">Exit</th>}
-            <th className="px-4 py-3 font-medium">Hold</th>
-            {closed && <th className="px-4 py-3 font-medium">P&amp;L</th>}
-            {closed && <th className="px-4 py-3 font-medium">Why</th>}
+          <tr>
+            <th>Coin</th>
+            <th>Side</th>
+            <th>Entry</th>
+            {closed && <th>Exit</th>}
+            <th>Hold</th>
+            {closed && <th>P&amp;L</th>}
+            {closed && <th>Why</th>}
           </tr>
         </thead>
         <tbody>
           {trades.map((trade) => (
-            <tr key={trade.tradeId} className="border-t border-white/5">
-              <td className="px-4 py-3">
-                <Link href={`/coin/${trade.slug}`} className="text-ui-accent hover:text-white">
-                  {trade.slug}
-                </Link>
+            <tr key={trade.tradeId}>
+              <td>
+                <Link href={`/coin/${trade.slug}`}>{trade.slug}</Link>
               </td>
-              <td className="px-4 py-3 capitalize text-white">{trade.side}</td>
-              <td className="px-4 py-3 text-ui-muted">
+              <td style={{ textTransform: "capitalize" }}>{trade.side}</td>
+              <td className="cm-sub">
                 <LocalTime iso={trade.entryTime} />
                 {trade.entryPrice !== null ? ` · ${trade.entryPrice}` : ""}
               </td>
               {closed && (
-                <td className="px-4 py-3 text-ui-muted">
+                <td className="cm-sub">
                   <LocalTime iso={trade.exitTime} />
                   {trade.exitPrice !== null ? ` · ${trade.exitPrice}` : ""}
                 </td>
               )}
-              <td className="px-4 py-3 text-ui-muted">{formatHoldMinutes(trade.holdMinutes)}</td>
+              <td className="cm-sub">{formatHoldMinutes(trade.holdMinutes)}</td>
               {closed && (
-                <td className={`px-4 py-3 font-medium ${pnlClass(trade.net)}`}>
+                <td className={pnlClass(trade.net)}>
                   {formatUsdPnl(trade.net)} {formatPctPnl(trade.net)}
                 </td>
               )}
-              {closed && (
-                <td className="px-4 py-3 text-ui-muted">{formatExitReason(trade.exitReason)}</td>
-              )}
+              {closed && <td className="cm-sub">{formatExitReason(trade.exitReason)}</td>}
             </tr>
           ))}
         </tbody>

@@ -126,7 +126,7 @@ export function HeaderAuth() {
       <div className="cm-header-auth">
         <a
           href="/api/auth/google"
-          className="cm-btn cm-btn--secondary cm-header-auth__signin"
+          className="cm-btn cm-header-auth__signin"
           onClick={startGoogleSignIn}
         >
           Sign in
@@ -143,7 +143,7 @@ export function HeaderAuth() {
       <button
         ref={buttonRef}
         type="button"
-        className="cm-header-auth__chip"
+        className="cm-header-auth__chip cm-account"
         aria-expanded={menuOpen}
         aria-haspopup="menu"
         aria-controls={menuId}
@@ -156,13 +156,13 @@ export function HeaderAuth() {
           <img
             src={user.avatarUrl}
             alt=""
-            width={24}
-            height={24}
-            className="cm-header-auth__avatar"
+            width={36}
+            height={36}
+            className="cm-avatar"
             referrerPolicy="no-referrer"
           />
         ) : (
-          <span className="cm-header-auth__initial" aria-hidden="true">
+          <span className="cm-avatar" aria-hidden="true">
             {headerInitial(user)}
           </span>
         )}

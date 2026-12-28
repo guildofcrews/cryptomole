@@ -11,7 +11,7 @@ import {
   type Category,
   type Subcategory,
 } from "@/db";
-import { desc, eq, and, inArray, sql, isNotNull } from "drizzle-orm";
+import { desc, eq, and, inArray, sql, isNotNull, gte } from "drizzle-orm";
 
 export type PostWithCoin = Post & { coin: Coin };
 
@@ -514,7 +514,9 @@ export async function getCoinCount(): Promise<number> {
   }
 }
 
-export async function getCoinCountsForPosts(): Promise<Record<string, number>> {
+export async function getCoinCountsForPosts(
+  since?: Date,
+): Promise<Record<string, number>> {
   try {
     const results = await db
       .select({
@@ -523,7 +525,11 @@ export async function getCoinCountsForPosts(): Promise<Record<string, number>> {
       })
       .from(posts)
       .innerJoin(coins, eq(posts.coinId, coins.id))
-      .where(eq(posts.status, "approved"))
+      .where(
+        since
+          ? and(eq(posts.status, "approved"), gte(posts.publishedAt, since))
+          : eq(posts.status, "approved"),
+      )
       .groupBy(coins.slug);
 
     const counts: Record<string, number> = {};

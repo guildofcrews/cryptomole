@@ -213,7 +213,7 @@ async function SourcesList() {
 
 export default function SourcesPage() {
   return (
-    <div className="max-w-4xl mx-auto px-4 py-6 sm:py-8">
+    <div className="cm-page-shell">
       <header className="mb-8">
         <h1 className="text-2xl sm:text-3xl font-semibold gradient-text mb-2">
           Official Sources
