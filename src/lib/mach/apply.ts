@@ -6,9 +6,15 @@ import {
   trades,
   webhookEvents,
 } from "@/db/schema";
+import type { TradeSource } from "./constants";
 import type { MachDatabase } from "./db";
 
 type Tx = Parameters<Parameters<MachDatabase["transaction"]>[0]>[0];
+
+export type SubscriptionRef = {
+  machSubscriptionId: number;
+  methodId: string;
+};
 
 const SUPPORTED_VERSION = 1;
 const SUPPORTED_TYPES = new Set([
@@ -53,11 +59,6 @@ const VOIDED_FIELDS = [
   "reason",
   "voidedAt",
 ] as const;
-
-type SubscriptionRef = {
-  machSubscriptionId: number;
-  methodId: string;
-};
 
 type TradeIdentity = {
   tradeId: string;
@@ -118,11 +119,39 @@ export async function receiveMachEvent(
       return;
     }
 
-    if (type === "trade.opened") await applyOpened(tx, id, subscription, data);
-    else if (type === "trade.closed") await applyClosed(tx, id, subscription, data);
-    else if (type === "trade.voided") await applyVoided(tx, id, subscription, data);
-    else await applyStatus(tx, id, subscription, data);
+    await applyMachPayload(tx, id, subscription, type, data, "webhook");
   });
+}
+
+/**
+ * Apply one trade or status payload with the same upsert rules as the webhook
+ * receiver. Reconcile uses this with `source = 'reconcile'`.
+ */
+export async function applyMachRecord(
+  db: MachDatabase,
+  subscription: SubscriptionRef,
+  type: string,
+  data: Record<string, unknown>,
+  source: TradeSource,
+  logId: string,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    await applyMachPayload(tx, logId, subscription, type, data, source);
+  });
+}
+
+async function applyMachPayload(
+  tx: Tx,
+  logId: string,
+  subscription: SubscriptionRef,
+  type: string,
+  data: Record<string, unknown>,
+  source: TradeSource,
+): Promise<void> {
+  if (type === "trade.opened") await applyOpened(tx, logId, subscription, data, source);
+  else if (type === "trade.closed") await applyClosed(tx, logId, subscription, data, source);
+  else if (type === "trade.voided") await applyVoided(tx, logId, subscription, data, source);
+  else if (type === "market.status_changed") await applyStatus(tx, logId, subscription, data);
 }
 
 async function resolveSubscription(
@@ -175,6 +204,7 @@ async function applyOpened(
   eventId: string,
   subscription: SubscriptionRef,
   data: Record<string, unknown>,
+  source: TradeSource,
 ): Promise<void> {
   const identity = readIdentity(data);
   const entryPrice = asDecimal(data.entryPrice);
@@ -202,7 +232,7 @@ async function applyOpened(
       fillQuality: asNullableString(data.fillQuality),
       revision: 0,
       extra: extraFields(data, OPENED_FIELDS),
-      source: "webhook",
+      source,
     })
     .onConflictDoNothing({
       target: [trades.machSubscriptionId, trades.tradeId],
@@ -214,6 +244,7 @@ async function applyClosed(
   eventId: string,
   subscription: SubscriptionRef,
   data: Record<string, unknown>,
+  source: TradeSource,
 ): Promise<void> {
   const identity = readIdentity(data);
   const entryPrice = asDecimal(data.entryPrice);
@@ -273,7 +304,7 @@ async function applyClosed(
       revision,
       voidReason: null,
       extra,
-      source: "webhook",
+      source,
     })
     .onConflictDoUpdate({
       target: [trades.machSubscriptionId, trades.tradeId],
@@ -300,7 +331,7 @@ async function applyClosed(
         revision,
         voidReason: null,
         extra,
-        source: "webhook",
+        source,
         updatedAt: new Date(),
       },
       // A void is final. An open trade closes. A closed trade moves only forward in revision.
@@ -315,6 +346,7 @@ async function applyVoided(
   eventId: string,
   subscription: SubscriptionRef,
   data: Record<string, unknown>,
+  source: TradeSource,
 ): Promise<void> {
   const identity = readIdentity(data);
   if (!identity) {
@@ -356,7 +388,7 @@ async function applyVoided(
       voidReason: reason,
       revision: 0,
       extra: extraFields(data, VOIDED_FIELDS),
-      source: "webhook",
+      source,
     })
     .onConflictDoUpdate({
       target: [trades.machSubscriptionId, trades.tradeId],
