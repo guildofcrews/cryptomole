@@ -1,5 +1,7 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import {
-  getMarketData,
   formatPrice,
   formatLargeNumber,
   formatPercentage,
@@ -9,14 +11,50 @@ interface MarketDataProps {
   coingeckoId: string | null;
 }
 
-export async function MarketData({ coingeckoId }: MarketDataProps) {
-  if (!coingeckoId) {
-    return null;
-  }
+interface MarketQuote {
+  price: number;
+  priceChange24h: number;
+  marketCap: number;
+  volume24h: number;
+  rank: number | null;
+}
 
-  const data = await getMarketData(coingeckoId);
+export function MarketData({ coingeckoId }: MarketDataProps) {
+  const [data, setData] = useState<MarketQuote | null>(null);
 
-  if (!data) {
+  useEffect(() => {
+    if (!coingeckoId) return;
+
+    let cancelled = false;
+    fetch(`/api/market?ids=${encodeURIComponent(coingeckoId)}`, {
+      cache: "no-store",
+    })
+      .then((response) => (response.ok ? response.json() : { coins: [] }))
+      .then((payload: { coins?: Array<MarketQuote & { id: string }> }) => {
+        if (cancelled) return;
+        const quote = payload.coins?.[0];
+        if (!quote) {
+          setData(null);
+          return;
+        }
+        setData({
+          price: quote.price,
+          priceChange24h: quote.priceChange24h,
+          marketCap: quote.marketCap,
+          volume24h: quote.volume24h ?? 0,
+          rank: quote.rank,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setData(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [coingeckoId]);
+
+  if (!coingeckoId || !data) {
     return null;
   }
 

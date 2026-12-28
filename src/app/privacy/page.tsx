@@ -24,10 +24,9 @@ export default function PrivacyPage() {
         <section className="card p-5">
           <h2 className="font-semibold text-white mb-2">Visit counter</h2>
           <p>
-            CryptoMole counts page views so we can show sponsors a real
-            audience. Each visit stores a path, the date, a referrer host, a
-            device type, and a daily-salted hash of the IP address plus the
-            browser. We do not store the raw IP address.
+            CryptoMole uses Vercel Web Analytics for aggregate traffic so we
+            can show sponsors a real audience. We do not store raw IP
+            addresses in our database for visit counting.
           </p>
         </section>
 

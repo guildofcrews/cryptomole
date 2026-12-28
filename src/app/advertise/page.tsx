@@ -21,7 +21,6 @@ export const metadata: Metadata = pageMetadata({
   path: "/advertise",
 });
 
-export const dynamic = "force-dynamic";
 export const revalidate = 300;
 
 async function getStats(): Promise<SiteStats | null> {

@@ -18,8 +18,7 @@ import {
 } from "@/lib/queries";
 import { HomeFeed } from "@/components/HomeFeed";
 
-export const dynamic = "force-dynamic";
-export const revalidate = 180;
+export const revalidate = 300;
 
 async function HomeContent() {
   const [allCoins, categories, posts, coinCounts] = await Promise.all([
