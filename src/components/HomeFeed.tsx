@@ -2,9 +2,9 @@
 
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { useFollowedCoins } from "@/hooks/useFollowedCoins";
-import { formatPrice, formatPercentage } from "@/lib/coingecko";
+import { formatPrice } from "@/lib/coingecko";
+import { CoinLogo } from "@/components/CoinLogo";
 
 interface Category {
   slug: string;
@@ -23,7 +23,7 @@ interface Post {
   id: string;
   title: string;
   sourceType: string;
-  publishedAt: Date | null;
+  publishedAt: Date | string | null;
   coin: { slug: string; name: string; ticker: string };
 }
 
@@ -39,9 +39,9 @@ interface HomeFeedProps {
   categories: Category[];
   initialPosts: Post[];
   coinCounts: Record<string, number>;
+  coinCounts7d: Record<string, number>;
 }
 
-// v1.1: added mole source type
 const SOURCES = [
   { key: "all", label: "All" },
   { key: "x", label: "X posts" },
@@ -60,60 +60,36 @@ const sourceLabels: Record<string, string> = {
   other: "Other",
 };
 
-// v1.1: added mole icon (burrow/nose icon using logo nose colour)
-const sourceIcons: Record<string, string> = {
-  x: '<path d="M5 4l14 16M19 4L5 20"/>',
-  blog: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
-  announcement: '<path d="M3 11v2a1 1 0 0 0 1 1h3l5 4V6L7 10H4a1 1 0 0 0-1 1z"/><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/>',
-  call: '<path d="M3 11v2a1 1 0 0 0 1 1h3l5 4V6L7 10H4a1 1 0 0 0-1 1z"/>',
-  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/>',
-  mole: '<path d="M5 15c0-5 3-9 7-9s7 4 7 9"/><path d="M3 15h18"/><circle cx="12" cy="11" r="1.4"/>',
-  other: '<circle cx="12" cy="12" r="10"/>',
-};
-
-// v1.1: mole source uses rose badge
-const sourceBadgeType: Record<string, string> = {
-  mole: "mole",
-};
-
-function formatRelativeTime(date: Date): string {
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  const diffHours = Math.floor(diffMins / 60);
-  const diffDays = Math.floor(diffHours / 24);
-
-  if (diffMins < 1) return "now";
-  if (diffMins < 60) return `${diffMins}m`;
-  if (diffHours < 24) return `${diffHours}h`;
-  if (diffDays < 7) return `${diffDays}d`;
+function formatStoryDate(value: Date | string | null): string {
+  if (!value) return "—";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-function getAgeHours(date: Date | null): number {
-  if (!date) return Infinity;
-  const now = new Date();
-  return (now.getTime() - date.getTime()) / (1000 * 60 * 60);
+function formatDelta(pct: number): string {
+  const abs = Math.abs(pct).toFixed(2);
+  if (pct > 0) return `+${abs}%`;
+  if (pct < 0) return `−${abs}%`;
+  return `${abs}%`;
 }
 
-// v1.1: smaller sparkline dimensions
-function sparkPoints(vals: number[]): string {
+function sparkPath(vals: number[]): string {
   if (vals.length < 2) return "";
-  const w = 56,
-    h = 20;
+  const w = 84;
+  const h = 32;
   const min = Math.min(...vals);
   const max = Math.max(...vals);
   const range = max - min || 1;
   return vals
     .map((v, i) => {
-      const x = (i / (vals.length - 1)) * (w - 2) + 1;
+      const x = (i / (vals.length - 1)) * (w - 4) + 2;
       const y = h - 2 - ((v - min) / range) * (h - 4);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
+      return `${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
     })
     .join(" ");
 }
 
-// v1.1: Live price status type
 type PriceStatus = "live" | "stale" | "paused";
 
 interface PriceQuote {
@@ -123,9 +99,6 @@ interface PriceQuote {
   ts: number;
 }
 
-// Live quotes. Polls on a fixed interval and refetches when the tab becomes visible.
-// The effect must not depend on the latest tick: that restarted the poll on every
-// response and piled up in-flight requests whose older bodies could paint last.
 function useLivePrices(
   coingeckoIds: string[],
   onQuote: (quote: PriceQuote) => void
@@ -216,12 +189,12 @@ export function HomeFeed({
   allCoins,
   initialPosts,
   coinCounts,
+  coinCounts7d,
 }: HomeFeedProps) {
   const { followedSlugs, isLoaded } = useFollowedCoins();
   const [selectedCoin, setSelectedCoin] = useState<string>("all");
   const [selectedSource, setSelectedSource] = useState<string>("all");
   const [marketData, setMarketData] = useState<Record<string, MarketData>>({});
-  // v1.1: track flash state per coin for price tick animation
   const [priceFlash, setPriceFlash] = useState<Record<string, "up" | "down" | null>>({});
   const flashTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
@@ -235,23 +208,19 @@ export function HomeFeed({
     [followedCoins]
   );
 
-  // v1.1: Live price quote handler with flash animation
   const handlePriceQuote = useCallback((quote: PriceQuote) => {
     setMarketData((prev) => {
       const existing = prev[quote.id];
       const prevPrice = existing?.price ?? 0;
-      
-      // Determine flash direction
+
       if (prevPrice !== 0 && quote.price !== prevPrice) {
         const direction = quote.price > prevPrice ? "up" : "down";
         setPriceFlash((f) => ({ ...f, [quote.id]: direction }));
-        
-        // Clear existing timer
+
         if (flashTimers.current[quote.id]) {
           clearTimeout(flashTimers.current[quote.id]);
         }
-        
-        // Remove flash after 900ms (flash holds, then fades via CSS)
+
         flashTimers.current[quote.id] = setTimeout(() => {
           setPriceFlash((f) => ({ ...f, [quote.id]: null }));
         }, 900);
@@ -262,23 +231,18 @@ export function HomeFeed({
         [quote.id]: {
           id: quote.id,
           price: quote.price,
-          priceChange24h: quote.change7d,
-          sparkline: existing?.sparkline
-            ? [...existing.sparkline.slice(1), quote.price]
-            : [quote.price],
+          priceChange24h: existing?.priceChange24h ?? 0,
+          sparkline: existing?.sparkline ?? [],
         },
       };
     });
   }, []);
 
-  // v1.1: Use live prices hook
   const { status: priceStatus, lastTick } = useLivePrices(
     coingeckoIdsList,
     handlePriceQuote
   );
 
-  // Sparkline history. Must not replace a quote already delivered by /api/prices:
-  // this response used to arrive later and paint the older cached snapshot.
   useEffect(() => {
     const ids = coingeckoIdsList.join(",");
     if (!ids) return;
@@ -292,15 +256,13 @@ export function HomeFeed({
           const map: Record<string, MarketData> = { ...prev };
           for (const coin of data.coins || []) {
             const existing = map[coin.id];
-            if (!existing) {
-              map[coin.id] = coin;
-              continue;
-            }
             map[coin.id] = {
-              ...existing,
+              id: coin.id,
+              price: existing?.price ?? coin.price,
+              priceChange24h: coin.priceChange24h ?? existing?.priceChange24h ?? 0,
               sparkline: coin.sparkline?.length
                 ? coin.sparkline
-                : existing.sparkline,
+                : existing?.sparkline ?? [],
             };
           }
           return map;
@@ -313,7 +275,6 @@ export function HomeFeed({
     };
   }, [coingeckoIdsList]);
 
-  // Cleanup flash timers on unmount
   useEffect(() => {
     const timers = flashTimers.current;
     return () => {
@@ -345,39 +306,22 @@ export function HomeFeed({
   const topPost = filteredPosts[0];
   const restPosts = filteredPosts.slice(1);
 
-  const depthGroups = useMemo(() => {
-    const surface: Post[] = [];
-    const below: Post[] = [];
-    const deeper: Post[] = [];
-
-    for (const post of restPosts) {
-      const age = getAgeHours(post.publishedAt);
-      if (age < 24) surface.push(post);
-      else if (age < 72) below.push(post);
-      else deeper.push(post);
-    }
-
-    return { surface, below, deeper };
-  }, [restPosts]);
-
   const activityData = useMemo(() => {
     const counts: { name: string; count: number }[] = [];
     for (const coin of followedCoins) {
-      counts.push({ name: coin.name, count: coinCounts[coin.slug] || 0 });
+      counts.push({ name: coin.name, count: coinCounts7d[coin.slug] || 0 });
     }
-    return counts.sort((a, b) => b.count - a.count).slice(0, 6);
-  }, [followedCoins, coinCounts]);
+    return counts.sort((a, b) => b.count - a.count).slice(0, 3);
+  }, [followedCoins, coinCounts7d]);
 
   const maxActivity = Math.max(...activityData.map((a) => a.count), 1);
 
-  // v1.1: Track current time for status display (updates every second)
   const [currentTime, setCurrentTime] = useState<number>(() => Date.now());
   useEffect(() => {
     const interval = setInterval(() => setCurrentTime(Date.now()), 1000);
     return () => clearInterval(interval);
   }, []);
 
-  // v1.1: Format live status text
   const liveStatusText = useMemo(() => {
     if (priceStatus === "stale") return "Reconnecting prices…";
     if (priceStatus === "paused") return "Prices paused";
@@ -395,7 +339,7 @@ export function HomeFeed({
 
   if (!isLoaded) {
     return (
-      <div className="cm-container py-8">
+      <div className="cm-main">
         <div className="animate-pulse space-y-4">
           <div className="h-8 w-48 bg-white/10 rounded" />
           <div className="h-64 bg-white/5 rounded-xl" />
@@ -405,48 +349,27 @@ export function HomeFeed({
   }
 
   return (
-    <>
-      {/* Your burrow (coin rail) */}
-      <section
-        className="cm-container cm-burrow"
-        aria-labelledby="burrow-title"
-      >
-        <div className="cm-burrow__head">
-          <div className="cm-burrow__title">
-            <h2 id="burrow-title">Your burrow</h2>
-            <span>
-              Following {followedSlugs.length} of {allCoins.length} coins · tap
-              a coin to filter the feed
-            </span>
+    <div className="cm-main">
+      <header className="cm-hero">
+        <div className="cm-hero__text">
+          <div className="cm-eyebrow cm-eyebrow--live">
+            <span className="cm-dot cm-dot--halo" />
+            Live · straight from project teams
           </div>
-          <div className="cm-burrow__tools">
-            {/* v1.1: Live price status */}
-            <span
-              className="cm-live-status"
-              data-state={
-                priceStatus === "stale"
-                  ? "stale"
-                  : coingeckoIdsList.length > 0 && lastTick == null
-                    ? "loading"
-                    : "live"
-              }
-            >
-              {liveStatusText}
-            </span>
-            <Link href="/coins">Manage coins →</Link>
-          </div>
-        </div>
-        {/* v1.1: compact single-row chips */}
-        <div className="cm-rail">
-          <button
-            type="button"
-            className="cm-chip cm-chip--all"
-            data-coin="all"
-            aria-pressed={selectedCoin === "all"}
-            onClick={() => handleCoinClick("all")}
-          >
-            <span className="cm-chip__icon">
+          <h1 className="cm-h1">
+            Crypto news, straight <em>from the source.</em>
+          </h1>
+          <p className="cm-lede">
+            Official news from the teams behind each coin: their X accounts, blogs
+            and community calls, plus our{" "}
+            <Link href="/about">moles on project teams</Link> who flag updates
+            shared in channels you&apos;d likely miss. Surfaced here the moment it
+            lands.
+          </p>
+          <div className="cm-hero__actions">
+            <Link href="/about" className="cm-btn cm-btn--primary">
               <svg
+                aria-hidden="true"
                 width="16"
                 height="16"
                 viewBox="0 0 24 24"
@@ -455,132 +378,159 @@ export function HomeFeed({
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                aria-hidden="true"
               >
-                <rect x="3" y="3" width="7" height="7" rx="1.5" />
-                <rect x="14" y="3" width="7" height="7" rx="1.5" />
-                <rect x="3" y="14" width="7" height="7" rx="1.5" />
-                <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+              </svg>
+              Get alerts for my coins
+            </Link>
+            <Link href="/coins" className="cm-btn">
+              Browse all {allCoins.length} coins
+            </Link>
+          </div>
+        </div>
+        <div className="cm-stats">
+          <div className="cm-stat">
+            <div className="cm-stat__num">{allCoins.length}</div>
+            <div className="cm-stat__label">coins tracked</div>
+          </div>
+          <div className="cm-stat">
+            <div className="cm-stat__num">{followedSlugs.length}</div>
+            <div className="cm-stat__label">in your burrow</div>
+          </div>
+          <div className="cm-stat">
+            <div className="cm-stat__num cm-stat__num--accent">{initialPosts.length}</div>
+            <div className="cm-stat__label">new stories</div>
+          </div>
+        </div>
+      </header>
+
+      <section className="cm-section" aria-labelledby="burrow-title">
+        <div className="cm-section__head">
+          <div className="cm-section__title">
+            <h2 id="burrow-title" className="cm-h2">
+              Your burrow
+            </h2>
+            <span className="cm-sub">
+              Following {followedSlugs.length} of {allCoins.length} coins · tap a
+              coin to filter the feed
+            </span>
+          </div>
+          <div className="cm-section__aside">
+            <span
+              className="cm-mono cm-live"
+              data-state={
+                priceStatus === "stale"
+                  ? "stale"
+                  : priceStatus === "paused"
+                    ? "paused"
+                    : coingeckoIdsList.length > 0 && lastTick == null
+                      ? "loading"
+                      : "live"
+              }
+            >
+              <span className="cm-dot" />
+              {liveStatusText}
+            </span>
+            <Link href="/coins">Manage coins →</Link>
+          </div>
+        </div>
+        <div className="cm-coins">
+          <button
+            type="button"
+            className={`cm-coin cm-coin--all${selectedCoin === "all" ? " is-selected" : ""}`}
+            aria-pressed={selectedCoin === "all"}
+            onClick={() => handleCoinClick("all")}
+          >
+            <span className="cm-coin__allicon">
+              <svg
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
+                <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
+                <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
+                <rect x="13.5" y="13.5" width="7" height="7" rx="1.5" />
               </svg>
             </span>
-            <span className="cm-chip__main">
-              <span className="cm-chip__name">
-                <strong>All</strong>
-              </span>
-              <span className="cm-chip__sub">{initialPosts.length} stories</span>
+            <span>
+              <span className="cm-coin__alltitle">All coins</span>
+              <span className="cm-coin__allsub">{initialPosts.length} stories</span>
             </span>
           </button>
 
           {followedCoins.map((coin) => {
-            const market = coin.coingeckoId
-              ? marketData[coin.coingeckoId]
-              : null;
-            const isDown = (market?.priceChange24h ?? 0) < 0;
+            const market = coin.coingeckoId ? marketData[coin.coingeckoId] : null;
+            const change = market?.priceChange24h ?? 0;
+            const isDown = change < 0;
+            const isUp = change > 0;
             const postCount = coinCounts[coin.slug] || 0;
             const flash = coin.coingeckoId ? priceFlash[coin.coingeckoId] : null;
-            const chipLabel = `${coin.name}, ${market ? formatPrice(market.price) : "—"}, ${market ? formatPercentage(market.priceChange24h) : "—"} over 7 days, ${postCount} new stories`;
+            const spark = market?.sparkline ?? [];
+            const path = sparkPath(spark);
 
             return (
               <button
                 key={coin.slug}
                 type="button"
-                className="cm-chip"
-                data-coin={coin.slug}
+                className={`cm-coin${selectedCoin === coin.slug ? " is-selected" : ""}`}
                 aria-pressed={selectedCoin === coin.slug}
-                aria-label={chipLabel}
+                aria-label={`${coin.name}, ${market ? formatPrice(market.price) : "—"}, ${market ? formatDelta(change) : "—"} over 24 hours, ${postCount} new stories`}
                 onClick={() => handleCoinClick(coin.slug)}
               >
-                <span className="cm-avatar">
-                  <Image
-                    src={`/coin-logos/${coin.slug}.png`}
-                    alt={coin.ticker}
-                    width={32}
-                    height={32}
-                    className="w-full h-full object-contain"
-                    unoptimized
-                    onError={(e) => {
-                      e.currentTarget.style.display = "none";
-                      const parent = e.currentTarget.parentElement;
-                      if (parent) {
-                        parent.innerHTML = coin.ticker.slice(0, 2);
-                      }
-                    }}
-                  />
-                </span>
-                <span className="cm-chip__main">
-                  <span className="cm-chip__name">
-                    <strong>{coin.name}</strong>
-                    <span>{coin.ticker}</span>
+                <span className="cm-coin__top">
+                  <span className="cm-coin__id">
+                    <CoinLogo slug={coin.slug} ticker={coin.ticker} size="md" />
+                    <span className="cm-coin__ticker">{coin.ticker}</span>
+                    <span className="cm-coin__name">{coin.name}</span>
                   </span>
-                  <span className="cm-chip__quote">
-                    <span
-                      className="cm-price"
-                      data-flash={flash || undefined}
-                    >
+                  <span className="cm-badge">{postCount} new</span>
+                </span>
+                <span className="cm-coin__bottom">
+                  <span>
+                    <span className="cm-coin__price" data-flash={flash || undefined}>
                       {market ? formatPrice(market.price) : "—"}
                     </span>
-                    <span
-                      className={`cm-change ${isDown ? "cm-change--down" : ""}`}
-                    >
-                      {market ? formatPercentage(market.priceChange24h) : "—"}
+                    <span className={`cm-delta${isUp ? " is-up" : ""}${isDown ? " is-down" : ""}`}>
+                      {market ? formatDelta(change) : "—"}
                     </span>
                   </span>
-                </span>
-                <span className="cm-chip__side">
-                  <span className="cm-badge cm-badge--accent">
-                    {postCount} new
-                  </span>
-                  {market && market.sparkline.length > 0 && (
+                  {path ? (
                     <svg
-                      className={`cm-spark ${isDown ? "cm-spark--down" : ""}`}
-                      viewBox="0 0 56 20"
+                      className={`cm-spark${isUp ? " is-up" : ""}${isDown ? " is-down" : ""}`}
                       aria-hidden="true"
+                      viewBox="0 0 84 32"
                     >
-                      <polyline points={sparkPoints(market.sparkline)} />
+                      <path d={path} />
                     </svg>
-                  )}
+                  ) : null}
                 </span>
               </button>
             );
           })}
-
-          <Link href="/coins" className="cm-chip cm-chip--add">
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            Add coin
-          </Link>
         </div>
       </section>
 
-      {/* Feed + sidebar */}
-      <div className="cm-container cm-main">
-        <main className="cm-feed">
-          <div className="cm-feed__head">
-            <div>
-              <h2 style={{ display: "inline" }}>The dig</h2>
-              <span className="cm-feed__count">
+      <div className="cm-layout">
+        <section className="cm-section cm-feed">
+          <div className="cm-section__head">
+            <div className="cm-section__title">
+              <h2 className="cm-h2">The dig</h2>
+              <span className="cm-sub">
                 {feedLabel} · {filteredPosts.length} stories
               </span>
             </div>
-            <div
-              className="cm-segment"
-              role="group"
-              aria-label="Filter by source"
-            >
+            <div className="cm-seg" role="tablist" aria-label="Story type">
               {SOURCES.map((src) => (
                 <button
                   key={src.key}
                   type="button"
+                  className={`cm-seg__item${selectedSource === src.key ? " is-active" : ""}`}
                   aria-pressed={selectedSource === src.key}
                   onClick={() => handleSourceClick(src.key)}
                 >
@@ -593,299 +543,127 @@ export function HomeFeed({
           <div aria-live="polite">
             {filteredPosts.length === 0 ? (
               <div className="cm-empty">
-                Nothing has surfaced for this filter yet. The mole is still
-                digging.
+                Nothing has surfaced for this filter yet. The mole is still digging.
               </div>
             ) : (
               <>
-                {topPost && <FeaturedPost post={topPost} />}
+                {topPost ? <FeaturedPost post={topPost} /> : null}
 
-                {depthGroups.surface.length > 0 && (
-                  <DepthGroup
-                    variant="surface"
-                    label="Surface"
-                    sub="last 24 hours"
-                    posts={depthGroups.surface}
-                  />
-                )}
-
-                {depthGroups.below.length > 0 && (
-                  <DepthGroup
-                    variant="below"
-                    label="Just below"
-                    sub="2–3 days"
-                    posts={depthGroups.below}
-                  />
-                )}
-
-                {depthGroups.deeper.length > 0 && (
-                  <DepthGroup
-                    variant="deeper"
-                    label="Deeper"
-                    sub="earlier this week"
-                    posts={depthGroups.deeper}
-                  />
-                )}
+                {restPosts.length > 0 ? (
+                  <>
+                    <div className="cm-divider">
+                      DEEPER<span>earlier this week</span>
+                    </div>
+                    <div className="cm-card cm-stories">
+                      {restPosts.map((post) => (
+                        <FeedItem key={post.id} post={post} />
+                      ))}
+                    </div>
+                  </>
+                ) : null}
               </>
             )}
           </div>
 
-          <button className="cm-btn cm-btn--secondary cm-more" type="button">
-            Dig deeper — load older news
-          </button>
-        </main>
+          <div className="cm-more">
+            <button className="cm-btn cm-btn--solid" type="button">
+              <svg
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 5v14M6 13l6 6 6-6" />
+              </svg>
+              Dig deeper · load older news
+            </button>
+          </div>
+        </section>
 
-        <aside className="cm-aside">
-          {/* v1.1: Surfacing now moved here from hero */}
-          <section className="cm-surfacing" aria-label="Surfacing now">
-            <div className="cm-surfacing__head">
-              <p className="cm-label">Surfacing now</p>
-              <span className="cm-mono text-[11px] text-[var(--cm-text-muted)]">
-                auto-updating
-              </span>
+        <aside className="cm-rail">
+          <section className="cm-card" aria-label="Surfacing now">
+            <div className="cm-card__head">
+              Surfacing now<span>auto-updating</span>
             </div>
             {initialPosts.slice(0, 3).map((post) => (
-              <SurfacingItem key={post.id} post={post} />
+              <Link key={post.id} href={`/post/${post.id}`} className="cm-railitem">
+                <span className="cm-railitem__title">{post.title}</span>
+                <span className="cm-railitem__meta">
+                  {post.coin.name} · {sourceLabels[post.sourceType] || post.sourceType} ·{" "}
+                  {formatStoryDate(post.publishedAt)}
+                </span>
+              </Link>
             ))}
           </section>
 
-          <section className="cm-card">
+          <section className="cm-card cm-card--bars">
             <div className="cm-card__head">
-              <h2 className="cm-label">Who&apos;s talking · 7 days</h2>
-              <span className="cm-mono text-[11px] text-[var(--cm-text-muted)]">
-                stories
-              </span>
+              Who&apos;s talking · 7 days<span>stories</span>
             </div>
-            <ul className="cm-activity">
-              {activityData.map((item) => (
-                <li key={item.name}>
-                  <div className="cm-activity__row">
-                    <span>{item.name}</span>
-                    <span>{item.count}</span>
-                  </div>
-                  <div className="cm-bar">
-                    <span
-                      style={{
-                        width: `${Math.round((item.count / maxActivity) * 100)}%`,
-                      }}
-                    />
-                  </div>
-                </li>
-              ))}
-              {activityData.length === 0 && (
-                <li className="text-sm text-[var(--cm-text-muted)]">
-                  Follow coins to see activity
-                </li>
-              )}
-            </ul>
-          </section>
-
-          {/* v1.1: updated About copy with team moles */}
-          <section className="cm-card">
-            <h2 className="cm-label">About</h2>
-            <p>
-              We aggregate news directly from official project sources: team X
-              accounts, blogs, and community calls, plus our moles: contacts on
-              each project team who share news with us directly.
-            </p>
-            <div className="cm-tags">
-              <span className="cm-badge cm-badge--neutral">X accounts</span>
-              <span className="cm-badge cm-badge--neutral">Blogs</span>
-              <span className="cm-badge cm-badge--neutral">Community calls</span>
-              <span className="cm-badge cm-badge--mole">Team moles</span>
-            </div>
-            <Link href="/about">Learn more →</Link>
-          </section>
-
-          <section className="cm-card cm-card--cta">
-            <h2 className="cm-label">Sponsor Crypto Mole</h2>
-            <p>Support independent, source-verified crypto journalism.</p>
-            <Link href="/sponsor" className="cm-btn cm-btn--primary">
-              Become a sponsor
-            </Link>
+            {activityData.map((item) => (
+              <div key={item.name}>
+                <div className="cm-bar__row">
+                  <span>{item.name}</span>
+                  <span>{item.count}</span>
+                </div>
+                <div className="cm-bar__track">
+                  <div
+                    className="cm-bar__fill"
+                    style={{
+                      width: `${Math.round((item.count / maxActivity) * 100)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+            {activityData.length === 0 ? (
+              <p className="cm-sub">Follow coins to see activity</p>
+            ) : null}
           </section>
         </aside>
       </div>
-    </>
+    </div>
   );
 }
 
-// v1.1: Surfacing item for sidebar card
-function SurfacingItem({ post }: { post: Post }) {
-  const timeAgo = post.publishedAt
-    ? formatRelativeTime(post.publishedAt)
-    : "Recently";
-
+function FeaturedPost({ post }: { post: Post }) {
   return (
-    <Link
-      href={`/post/${post.id}`}
-      className="cm-surfacing__item"
-      title={post.title}
-    >
-      <span className="cm-avatar cm-avatar--sm">
-        <Image
-          src={`/coin-logos/${post.coin.slug}.png`}
-          alt={post.coin.ticker}
-          width={30}
-          height={30}
-          className="w-full h-full object-contain"
-          unoptimized
-          onError={(e) => {
-            e.currentTarget.style.display = "none";
-            const parent = e.currentTarget.parentElement;
-            if (parent) {
-              parent.innerHTML = post.coin.ticker.slice(0, 2);
-            }
-          }}
-        />
-      </span>
-      <span>
-        <span className="cm-surfacing__title">{post.title}</span>
-        <span className="cm-surfacing__meta">
-          {post.coin.name} · {sourceLabels[post.sourceType] || post.sourceType}{" "}
-          · {timeAgo}
-        </span>
-      </span>
+    <Link className="cm-topdig" href={`/post/${post.id}`}>
+      <div className="cm-topdig__meta">
+        <div className="cm-topdig__tags">
+          <span className="cm-tag">TOP DIG</span>
+          <span>{post.coin.name}</span>
+          <span className="cm-chip cm-chip--md">
+            {sourceLabels[post.sourceType] || post.sourceType}
+          </span>
+        </div>
+        <span className="cm-mono">{formatStoryDate(post.publishedAt)}</span>
+      </div>
+      <h3 className="cm-topdig__title">{post.title}</h3>
+      <div className="cm-topdig__more">Read at the source →</div>
     </Link>
   );
 }
 
-// v1.1: compact featured post (Top dig) — avatar on left, meta row, compact headline
-function FeaturedPost({ post }: { post: Post }) {
-  const timeAgo = post.publishedAt
-    ? formatRelativeTime(post.publishedAt)
-    : "Recently";
-  const badgeType = sourceBadgeType[post.sourceType] || "neutral";
-
-  return (
-    <article className="cm-featured">
-      <div className="cm-featured__body">
-        <span className="cm-avatar">
-          <Image
-            src={`/coin-logos/${post.coin.slug}.png`}
-            alt={post.coin.ticker}
-            width={44}
-            height={44}
-            className="w-full h-full object-contain"
-            unoptimized
-            onError={(e) => {
-              e.currentTarget.style.display = "none";
-              const parent = e.currentTarget.parentElement;
-              if (parent) {
-                parent.innerHTML = post.coin.ticker.slice(0, 2);
-              }
-            }}
-          />
-        </span>
-        <div className="cm-featured__main">
-          <div className="cm-featured__meta">
-            <span className="cm-featured__tag">Top dig</span>
-            <strong>{post.coin.name}</strong>
-            <span
-              className={`cm-badge cm-badge--${badgeType}`}
-              dangerouslySetInnerHTML={{
-                __html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${sourceIcons[post.sourceType] || sourceIcons.other}</svg>${sourceLabels[post.sourceType] || post.sourceType}`,
-              }}
-            />
-            <span className="cm-item__time">{timeAgo} ago</span>
-          </div>
-          <h3 className="cm-featured__title">
-            <Link href={`/post/${post.id}`}>{post.title}</Link>
-          </h3>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-function DepthGroup({
-  variant,
-  label,
-  sub,
-  posts,
-}: {
-  variant: "surface" | "below" | "deeper";
-  label: string;
-  sub: string;
-  posts: Post[];
-}) {
-  const depthClass =
-    variant === "surface"
-      ? ""
-      : variant === "below"
-        ? "cm-depth--below"
-        : "cm-depth--deeper";
-
-  return (
-    <section className={`cm-depth ${depthClass}`} style={{ marginTop: "24px" }}>
-      <div className="cm-depth__head">
-        <span className="cm-depth__label">{label}</span>
-        <span className="cm-depth__sub">{sub}</span>
-        <span className="cm-depth__rule" />
-      </div>
-      <ul className="cm-depth__list">
-        {posts.map((post) => (
-          <FeedItem key={post.id} post={post} />
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-// v1.1: compact feed item with 1-line headline on desktop
 function FeedItem({ post }: { post: Post }) {
-  const timeAgo = post.publishedAt
-    ? formatRelativeTime(post.publishedAt)
-    : "—";
-  const badgeType = sourceBadgeType[post.sourceType] || "neutral";
-
   return (
-    <li className="cm-item">
-      <span className="cm-avatar">
-        <Image
-          src={`/coin-logos/${post.coin.slug}.png`}
-          alt={post.coin.ticker}
-          width={34}
-          height={34}
-          className="w-full h-full object-contain"
-          unoptimized
-          onError={(e) => {
-            e.currentTarget.style.display = "none";
-            const parent = e.currentTarget.parentElement;
-            if (parent) {
-              parent.innerHTML = post.coin.ticker.slice(0, 2);
-            }
-          }}
-        />
-      </span>
-      <div className="cm-item__body">
-        <div className="cm-item__meta">
-          <span className="cm-item__coin">{post.coin.name}</span>
-          <span className={`cm-badge cm-badge--${badgeType}`}>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              dangerouslySetInnerHTML={{
-                __html: sourceIcons[post.sourceType] || sourceIcons.other,
-              }}
-            />
+    <Link className="cm-story" href={`/post/${post.id}`}>
+      <CoinLogo slug={post.coin.slug} ticker={post.coin.ticker} size="lg" />
+      <span className="cm-story__body">
+        <span className="cm-story__meta">
+          <span className="cm-story__coin">{post.coin.name}</span>
+          <span className="cm-chip">
             {sourceLabels[post.sourceType] || post.sourceType}
           </span>
-          <span className="cm-item__time">{timeAgo}</span>
-        </div>
-        <Link
-          href={`/post/${post.id}`}
-          className="cm-item__title"
-          title={post.title}
-        >
-          {post.title}
-        </Link>
-      </div>
-    </li>
+        </span>
+        <span className="cm-story__title">{post.title}</span>
+      </span>
+      <span className="cm-mono cm-story__date">{formatStoryDate(post.publishedAt)}</span>
+    </Link>
   );
 }

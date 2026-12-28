@@ -4,13 +4,12 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   coinStatusLabel,
-  formatFeeRate,
   formatPctPnl,
   formatUsdPnl,
   formatWinRate,
-  pnlClass,
 } from "@/lib/trading/format";
-import { AUTH_CHANGED_EVENT, notifyAuthChanged } from "@/lib/auth/header";
+import { AUTH_CHANGED_EVENT, googleSignInHref } from "@/lib/auth/header";
+import { CoinLogo } from "@/components/CoinLogo";
 import { LocalTime } from "./LocalTime";
 
 type User = {
@@ -58,12 +57,21 @@ type Strategy = {
   };
 };
 
+function coinMeta(methods: Method[], slug: string): MethodCoin | undefined {
+  for (const method of methods) {
+    const coin = method.coins.find((item) => item.slug === slug);
+    if (coin) return coin;
+  }
+  return undefined;
+}
+
 export function MockTradingHome({ signin }: { signin: string | null }) {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [methods, setMethods] = useState<Method[]>([]);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
+  const [tab, setTab] = useState<"running" | "stopped">("running");
 
   async function load() {
     const methodsRes = await fetch("/api/methods");
@@ -133,13 +141,6 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
   const stopped = strategies.filter((strategy) => strategy.status === "stopped");
   const lockstep = methods[0];
 
-  async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    setUser(null);
-    setStrategies([]);
-    notifyAuthChanged();
-  }
-
   async function removeStrategy(id: string) {
     const response = await fetch(`/api/strategies/${id}`, { method: "DELETE" });
     if (!response.ok) {
@@ -151,45 +152,93 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
   }
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-6 sm:py-8">
-      <header className="mb-8">
-        <p className="text-xs uppercase tracking-wide text-ui-accent mb-2">Mock trading</p>
-        <h1 className="text-2xl sm:text-3xl font-semibold text-white mb-3">
-          Follow a method on the coins you pick
-        </h1>
-        <p className="text-ui-muted leading-relaxed">
-          Mock Trading lets you follow simulated trades from a research method such as Lockstep.
-          Lockstep compares each coin with a basket of majors and opens a mock trade when they
-          diverge. Results use a pretend $1,000 per trade. Simulated results, not financial advice.
-        </p>
+    <div className="cm-main cm-main--tight">
+      <header className="cm-pagehead">
+        <div className="cm-pagehead__text">
+          <div className="cm-eyebrow">Mock trading</div>
+          <h1 className="cm-h1 cm-h1--page">Follow a method on the coins you pick</h1>
+          <p className="cm-lede">
+            Mock Trading lets you follow simulated trades from a research method such as Lockstep.
+            Results use a pretend $1,000 per trade.
+          </p>
+        </div>
+        {user ? (
+          <button
+            type="button"
+            className="cm-btn cm-btn--primary"
+            onClick={() => setShowNew(true)}
+          >
+            <svg
+              aria-hidden="true"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+            >
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            New strategy
+          </button>
+        ) : user === null ? (
+          <a href={googleSignInHref("/mock-trading")} className="cm-btn cm-btn--primary">
+            Sign in
+          </a>
+        ) : null}
       </header>
 
       {signin === "unavailable" && (
-        <div className="card p-4 mb-6 text-sm text-amber-200">
+        <div className="cm-banner cm-banner--warn">
           Sign-in is not available yet. You can still browse the public Lockstep overview.
         </div>
       )}
       {signin === "denied" || signin === "invalid" ? (
-        <div className="card p-4 mb-6 text-sm text-rose-300">
+        <div className="cm-banner cm-banner--error">
           Google sign-in did not complete. Try again.
         </div>
       ) : null}
-      {error && <div className="card p-4 mb-6 text-sm text-rose-300">{error}</div>}
+      {error && <div className="cm-banner cm-banner--error">{error}</div>}
+
+      <section className="cm-steps" aria-label="How Lockstep works">
+        <div className="cm-step">
+          <span className="cm-step__num">01</span>
+          <div>
+            <div className="cm-step__title">Compare</div>
+            <p>Lockstep compares each coin you pick with a basket of majors.</p>
+          </div>
+        </div>
+        <div className="cm-step">
+          <span className="cm-step__num">02</span>
+          <div>
+            <div className="cm-step__title">Diverge</div>
+            <p>When the coin and the basket diverge, it opens a mock trade.</p>
+          </div>
+        </div>
+        <div className="cm-step">
+          <span className="cm-step__num">03</span>
+          <div>
+            <div className="cm-step__title">Track</div>
+            <p>Every trade uses a pretend $1,000, after fees of 0.10% per side.</p>
+          </div>
+        </div>
+      </section>
 
       {user === undefined ? (
-        <div className="card p-8 text-center">
+        <div className="cm-card" style={{ textAlign: "center" }}>
           <div className="spinner mx-auto mb-3" />
-          <p className="text-ui-muted text-sm">Loading mock trading...</p>
+          <p className="cm-sub">Loading mock trading...</p>
         </div>
       ) : user ? (
         <SignedInView
-          user={user}
           methods={methods}
           active={active}
           stopped={stopped}
+          tab={tab}
+          setTab={setTab}
           showNew={showNew}
           setShowNew={setShowNew}
-          onLogout={logout}
           onDelete={removeStrategy}
           onCreated={async () => {
             setShowNew(false);
@@ -199,6 +248,8 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
       ) : (
         <SignedOutView methods={methods} lockstep={lockstep} />
       )}
+
+      <p className="cm-note">Simulated results, not financial advice.</p>
     </div>
   );
 }
@@ -206,54 +257,52 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
 function SignedOutView({ methods, lockstep }: { methods: Method[]; lockstep?: Method }) {
   return (
     <>
-      <div className="card card-cta p-6 mb-8">
-        <h2 className="text-lg font-semibold text-white mb-2">Sign in to start a strategy</h2>
-        <p className="text-sm text-ui-muted mb-4">
+      <div className="cm-card">
+        <h2 className="cm-h2" style={{ fontSize: 22 }}>
+          Sign in to start a strategy
+        </h2>
+        <p className="cm-lede" style={{ marginTop: 12 }}>
           Choose Lockstep, name the strategy, and pick up to 10 visible coins. Open and closed mock
           trades appear as the method makes them.
         </p>
-        <a href="/api/auth/google?returnTo=/mock-trading" className="cm-btn cm-btn--primary">
-          Sign in with Google
-        </a>
+        <div style={{ marginTop: 20 }}>
+          <a href={googleSignInHref("/mock-trading")} className="cm-btn cm-btn--primary">
+            Sign in with Google
+          </a>
+        </div>
       </div>
 
       {methods.map((method) => (
-        <section key={method.id} className="mb-8">
-          <div className="flex items-end justify-between gap-3 mb-4">
-            <div>
-              <h2 className="text-lg font-semibold text-white">{method.name} overview</h2>
-              {method.description && (
-                <p className="text-sm text-ui-muted mt-1">{method.description}</p>
-              )}
+        <section key={method.id} className="cm-section">
+          <div className="cm-section__head">
+            <div className="cm-section__title">
+              <h2 className="cm-h2">{method.name} overview</h2>
             </div>
-            <span className="text-xs text-ui-muted">{method.coins.length} visible coins</span>
+            <span className="cm-sub">{method.coins.length} visible coins</span>
           </div>
+          {method.description ? <p className="cm-sub">{method.description}</p> : null}
           {method.coins.length === 0 ? (
-            <div className="card p-6 text-sm text-ui-muted">
-              Visible coins will appear here once the method is loaded.
-            </div>
+            <div className="cm-empty">Visible coins will appear here once the method is loaded.</div>
           ) : (
-            <div className="grid sm:grid-cols-2 gap-3">
+            <div className="cm-coins">
               {method.coins.map((coin) => {
                 const statusLabel = coinStatusLabel(coin.status);
                 return (
-                  <Link
-                    key={coin.slug}
-                    href={`/coin/${coin.slug}`}
-                    className="card p-4 hover:border-white/20"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-white font-medium">{coin.name ?? coin.slug}</div>
-                        <div className="text-xs text-ui-muted">{coin.ticker ?? coin.symbol}</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-xs capitalize text-ui-muted">{coin.status ?? "unknown"}</div>
-                        {statusLabel && (
-                          <div className="text-xs text-amber-200 mt-1">{statusLabel}</div>
-                        )}
-                      </div>
-                    </div>
+                  <Link key={coin.slug} href={`/coin/${coin.slug}`} className="cm-coin">
+                    <span className="cm-coin__top">
+                      <span className="cm-coin__id">
+                        <CoinLogo
+                          slug={coin.slug}
+                          ticker={coin.ticker ?? coin.symbol}
+                          size="md"
+                        />
+                        <span className="cm-coin__name">{coin.name ?? coin.slug}</span>
+                      </span>
+                    </span>
+                    <span className="cm-sub">
+                      {coin.ticker ?? coin.symbol}
+                      {statusLabel ? ` · ${statusLabel}` : ""}
+                    </span>
                   </Link>
                 );
               })}
@@ -263,153 +312,306 @@ function SignedOutView({ methods, lockstep }: { methods: Method[]; lockstep?: Me
       ))}
 
       {!lockstep && methods.length === 0 && (
-        <div className="card p-6 text-sm text-ui-muted">
-          Lockstep results will show here when the method is available.
-        </div>
+        <div className="cm-empty">Lockstep results will show here when the method is available.</div>
       )}
     </>
   );
 }
 
 function SignedInView({
-  user,
   methods,
   active,
   stopped,
+  tab,
+  setTab,
   showNew,
   setShowNew,
-  onLogout,
   onDelete,
   onCreated,
 }: {
-  user: User;
   methods: Method[];
   active: Strategy[];
   stopped: Strategy[];
+  tab: "running" | "stopped";
+  setTab: (value: "running" | "stopped") => void;
   showNew: boolean;
   setShowNew: (value: boolean) => void;
-  onLogout: () => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onCreated: () => Promise<void>;
 }) {
+  const visible = tab === "running" ? active : stopped;
+
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-        <div className="text-sm text-ui-muted">
-          Signed in as <span className="text-white">{user.name ?? user.email}</span>
-        </div>
-        <div className="flex gap-2">
-          <button type="button" className="cm-btn cm-btn--secondary" onClick={() => setShowNew(true)}>
-            New strategy
-          </button>
-          <button type="button" className="cm-btn cm-btn--ghost" onClick={() => void onLogout()}>
-            Sign out
-          </button>
-        </div>
-      </div>
-
       {showNew && (
         <NewStrategyPanel methods={methods} onCancel={() => setShowNew(false)} onCreated={onCreated} />
       )}
 
-      <section className="mb-10">
-        <h2 className="text-lg font-semibold text-white mb-4">My strategies</h2>
-        {active.length === 0 ? (
-          <div className="card p-6 text-sm text-ui-muted">
-            No active strategies yet. Start one to follow mock trades on your coins.
+      <section className="cm-section">
+        <div className="cm-section__head">
+          <div className="cm-section__title">
+            <h2 className="cm-h2">My strategies</h2>
+            <span className="cm-sub">{active.length} running</span>
+          </div>
+          <div className="cm-seg">
+            <button
+              type="button"
+              className={`cm-seg__item${tab === "running" ? " is-active" : ""}`}
+              onClick={() => setTab("running")}
+            >
+              Running
+            </button>
+            <button
+              type="button"
+              className={`cm-seg__item${tab === "stopped" ? " is-active" : ""}`}
+              onClick={() => setTab("stopped")}
+            >
+              Stopped
+            </button>
+          </div>
+        </div>
+
+        {tab === "running" ? (
+          active.length === 0 ? (
+            <div className="cm-empty">
+              No active strategies yet. Start one to follow mock trades on your coins.
+            </div>
+          ) : (
+            <div className="cm-section">
+              {active.map((strategy) => (
+                <StrategyCard key={strategy.id} strategy={strategy} methods={methods} />
+              ))}
+            </div>
+          )
+        ) : visible.length === 0 ? (
+          <div className="cm-empty">
+            <span className="cm-empty__icon">
+              <svg
+                aria-hidden="true"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                <path d="M3 3v5h5M12 8v4l3 2" />
+              </svg>
+            </span>
+            Stopped strategies will stay here with their history.
           </div>
         ) : (
-          <div className="grid gap-4">
-            {active.map((strategy) => (
-              <StrategyCard key={strategy.id} strategy={strategy} />
+          <div className="cm-section">
+            {stopped.map((strategy) => (
+              <StoppedStrategyCard
+                key={strategy.id}
+                strategy={strategy}
+                methods={methods}
+                onDelete={onDelete}
+              />
             ))}
           </div>
         )}
       </section>
 
-      <section>
-        <h2 className="text-lg font-semibold text-white mb-4">Stopped</h2>
-        {stopped.length === 0 ? (
-          <div className="card p-6 text-sm text-ui-muted">Stopped strategies will stay here with their history.</div>
-        ) : (
-          <div className="grid gap-4">
-            {stopped.map((strategy) => (
-              <div key={strategy.id} className="card p-5 opacity-70">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="text-white font-medium">{strategy.name}</div>
-                    <div className="text-xs text-ui-muted mt-1">
-                      {strategy.methodName} · {strategy.coins.map((coin) => coin.slug).join(", ")}
-                    </div>
-                  </div>
-                  <div className="flex gap-2">
-                    <Link href={`/mock-trading/${strategy.id}`} className="cm-btn cm-btn--ghost">
-                      View
-                    </Link>
-                    <button
-                      type="button"
-                      className="cm-btn cm-btn--ghost"
-                      onClick={() => void onDelete(strategy.id)}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      {tab === "running" ? (
+        <section className="cm-section" id="stopped">
+          <h2 className="cm-h2">Stopped</h2>
+          {stopped.length === 0 ? (
+            <div className="cm-empty">
+              <span className="cm-empty__icon">
+                <svg
+                  aria-hidden="true"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                  <path d="M3 3v5h5M12 8v4l3 2" />
+                </svg>
+              </span>
+              Stopped strategies will stay here with their history.
+            </div>
+          ) : (
+            <div className="cm-section">
+              {stopped.map((strategy) => (
+                <StoppedStrategyCard
+                  key={strategy.id}
+                  strategy={strategy}
+                  methods={methods}
+                  onDelete={onDelete}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      ) : null}
     </>
   );
 }
 
-function StrategyCard({ strategy }: { strategy: Strategy }) {
+function StrategyCard({ strategy, methods }: { strategy: Strategy; methods: Method[] }) {
+  const winRate = formatWinRate(strategy.totals.winRate);
+  const lastTradeEmpty = !strategy.totals.lastTradeAt;
+
   return (
-    <Link href={`/mock-trading/${strategy.id}`} className="card p-5 block">
-      <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
-        <div>
-          <div className="text-white font-semibold">{strategy.name}</div>
-          <div className="text-xs text-ui-muted mt-1">{strategy.methodName}</div>
-        </div>
-        <div className={`text-sm font-semibold ${pnlClass(strategy.totals.totalNet)}`}>
-          {formatUsdPnl(strategy.totals.totalNet)}{" "}
-          <span className="text-ui-muted font-normal">{formatPctPnl(strategy.totals.totalNet)}</span>
-        </div>
-      </div>
-      <div className="flex flex-wrap gap-2 mb-4">
-        {strategy.coins.map((coin) => (
-          <span
-            key={coin.slug}
-            className="px-2 py-1 rounded-full text-xs bg-white/[0.05] text-ui-muted border border-white/10"
-          >
-            {coin.slug}
-            {coinStatusLabel(coin.status) ? ` · ${coin.status}` : ""}
+    <Link href={`/mock-trading/${strategy.id}`} className="cm-strategy">
+      <div className="cm-strategy__top">
+        <div className="cm-strategy__id">
+          <span className="cm-strategy__icon">
+            <svg
+              aria-hidden="true"
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M3 16c4 0 4-8 8-8s4 8 10 8" />
+              <path d="M3 8c4 0 4 8 8 8" />
+            </svg>
           </span>
-        ))}
+          <div>
+            <div className="cm-strategy__name">
+              <h3>{strategy.name}</h3>
+              <span className="cm-status">
+                <span className="cm-dot" />
+                RUNNING
+              </span>
+            </div>
+            <div className="cm-strategy__meta">
+              Method · {strategy.methodName}
+              {strategy.coins.map((coin) => {
+                const meta = coinMeta(methods, coin.slug);
+                const ticker = meta?.ticker ?? meta?.symbol ?? coin.slug;
+                const label = (meta?.name ?? ticker).toLowerCase();
+                return (
+                  <span key={coin.slug} className="cm-coinpill">
+                    <CoinLogo slug={coin.slug} ticker={ticker} size="xs" />
+                    {label}
+                    {coinStatusLabel(coin.status) ? ` · ${coin.status}` : ""}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        <div className="cm-strategy__pnl">
+          <b>{formatUsdPnl(strategy.totals.totalNet)}</b>
+          <span>
+            {formatPctPnl(strategy.totals.totalNet)} · after fees
+          </span>
+        </div>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
-        <div>
-          <div className="text-xs text-ui-muted">Trades</div>
-          <div className="text-white">{strategy.totals.trades}</div>
+      <div className="cm-kpis">
+        <div className="cm-kpi">
+          <div className="cm-kpi__label">Trades</div>
+          <div className="cm-kpi__value">{strategy.totals.trades}</div>
         </div>
-        <div>
-          <div className="text-xs text-ui-muted">Win rate</div>
-          <div className="text-white">{formatWinRate(strategy.totals.winRate)}</div>
+        <div className="cm-kpi">
+          <div className="cm-kpi__label">Win rate</div>
+          <div className={`cm-kpi__value${strategy.totals.winRate == null ? " is-empty" : ""}`}>
+            {winRate}
+          </div>
         </div>
-        <div>
-          <div className="text-xs text-ui-muted">Open</div>
-          <div className="text-white">{strategy.totals.openTrades}</div>
+        <div className="cm-kpi">
+          <div className="cm-kpi__label">Open</div>
+          <div className="cm-kpi__value">{strategy.totals.openTrades}</div>
         </div>
-        <div>
-          <div className="text-xs text-ui-muted">Last trade</div>
-          <div className="text-white">
-            <LocalTime iso={strategy.totals.lastTradeAt} />
+        <div className="cm-kpi">
+          <div className="cm-kpi__label">Last trade</div>
+          <div className={`cm-kpi__value${lastTradeEmpty ? " is-empty" : ""}`}>
+            {lastTradeEmpty ? "—" : <LocalTime iso={strategy.totals.lastTradeAt} />}
           </div>
         </div>
       </div>
-      <p className="text-xs text-ui-muted mt-4">{formatFeeRate(0.001)}. Simulated results, not financial advice.</p>
+      <div className="cm-strategy__foot">
+        <span>
+          {strategy.totals.trades === 0
+            ? "Waiting for the first divergence. Trades will appear here as they open."
+            : `${strategy.totals.trades} trade${strategy.totals.trades === 1 ? "" : "s"} recorded.`}
+        </span>
+        <span>View strategy →</span>
+      </div>
     </Link>
+  );
+}
+
+function StoppedStrategyCard({
+  strategy,
+  methods,
+  onDelete,
+}: {
+  strategy: Strategy;
+  methods: Method[];
+  onDelete: (id: string) => Promise<void>;
+}) {
+  return (
+    <div className="cm-strategy">
+      <div className="cm-strategy__top">
+        <div className="cm-strategy__id">
+          <span className="cm-strategy__icon">
+            <svg
+              aria-hidden="true"
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M3 16c4 0 4-8 8-8s4 8 10 8" />
+              <path d="M3 8c4 0 4 8 8 8" />
+            </svg>
+          </span>
+          <div>
+            <div className="cm-strategy__name">
+              <h3>{strategy.name}</h3>
+              <span className="cm-status cm-status--stopped">
+                <span className="cm-dot" />
+                STOPPED
+              </span>
+            </div>
+            <div className="cm-strategy__meta">
+              Method · {strategy.methodName}
+              {strategy.coins.map((coin) => {
+                const meta = coinMeta(methods, coin.slug);
+                const ticker = meta?.ticker ?? meta?.symbol ?? coin.slug;
+                return (
+                  <span key={coin.slug} className="cm-coinpill">
+                    <CoinLogo slug={coin.slug} ticker={ticker} size="xs" />
+                    {(meta?.name ?? ticker).toLowerCase()}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        <div className="cm-strategy__pnl">
+          <b>{formatUsdPnl(strategy.totals.totalNet)}</b>
+          <span>{formatPctPnl(strategy.totals.totalNet)} · after fees</span>
+        </div>
+      </div>
+      <div className="cm-strategy__foot">
+        <Link href={`/mock-trading/${strategy.id}`}>View strategy →</Link>
+        <button type="button" className="cm-btn cm-btn--ghost" onClick={() => void onDelete(strategy.id)}>
+          Delete
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -459,61 +661,60 @@ function NewStrategyPanel({
   }
 
   return (
-    <div className="card p-5 mb-8">
-      <h2 className="text-lg font-semibold text-white mb-4">New strategy</h2>
-      <label className="block text-sm text-ui-muted mb-2">Method</label>
-      <select
-        className="w-full mb-4 rounded-xl bg-[#0d1117] border border-[#30363d] px-3 py-2 text-white"
-        value={method?.id ?? ""}
-        onChange={(event) => setMethodId(event.target.value)}
-      >
-        {methods.map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.name}
-          </option>
-        ))}
-      </select>
+    <div className="cm-card">
+      <h2 className="cm-h2" style={{ fontSize: 22, marginBottom: 16 }}>
+        New strategy
+      </h2>
+      <div className="cm-form">
+        <label>
+          Method
+          <select
+            value={method?.id ?? ""}
+            onChange={(event) => setMethodId(event.target.value)}
+          >
+            {methods.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
 
-      <label className="block text-sm text-ui-muted mb-2">Name</label>
-      <input
-        className="w-full mb-4 rounded-xl bg-[#0d1117] border border-[#30363d] px-3 py-2 text-white"
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-      />
+        <label>
+          Name
+          <input value={name} onChange={(event) => setName(event.target.value)} />
+        </label>
 
-      <div className="flex items-center justify-between mb-2">
-        <label className="text-sm text-ui-muted">Coins (up to 10)</label>
-        <span className="text-xs text-ui-muted">{selected.length}/10</span>
-      </div>
-      <div className="grid sm:grid-cols-2 gap-2 mb-4 max-h-64 overflow-y-auto">
-        {(method?.coins ?? []).map((coin) => {
-          const checked = selected.includes(coin.slug);
-          return (
-            <label
-              key={coin.slug}
-              className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm cursor-pointer ${
-                checked ? "border-ui-primary bg-ui-primary/10 text-white" : "border-white/10 text-ui-muted"
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={checked}
-                onChange={() => toggle(coin.slug)}
-              />
-              <span>{coin.name ?? coin.slug}</span>
-            </label>
-          );
-        })}
-      </div>
+        <div className="cm-section__head">
+          <label>Coins (up to 10)</label>
+          <span className="cm-sub">{selected.length}/10</span>
+        </div>
+        <div className="cm-choice-grid">
+          {(method?.coins ?? []).map((coin) => {
+            const checked = selected.includes(coin.slug);
+            return (
+              <label key={coin.slug} className={`cm-choice${checked ? " is-checked" : ""}`}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggle(coin.slug)}
+                />
+                <CoinLogo slug={coin.slug} ticker={coin.ticker ?? coin.symbol} size="xs" />
+                <span>{coin.name ?? coin.slug}</span>
+              </label>
+            );
+          })}
+        </div>
 
-      {error && <p className="text-sm text-rose-300 mb-3">{error}</p>}
-      <div className="flex gap-2">
-        <button type="button" className="cm-btn cm-btn--primary" disabled={saving} onClick={() => void submit()}>
-          Start
-        </button>
-        <button type="button" className="cm-btn cm-btn--ghost" onClick={onCancel}>
-          Cancel
-        </button>
+        {error && <p className="cm-banner cm-banner--error">{error}</p>}
+        <div style={{ display: "flex", gap: 8 }}>
+          <button type="button" className="cm-btn cm-btn--primary" disabled={saving} onClick={() => void submit()}>
+            Start
+          </button>
+          <button type="button" className="cm-btn" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
       </div>
     </div>
   );

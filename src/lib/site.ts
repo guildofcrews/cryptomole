@@ -9,12 +9,11 @@ export const NEWS_EMAIL = "news@cryptomole.ai";
 /** Sponsorship interest. Placements open later. */
 export const PARTNERS_EMAIL = "partners@cryptomole.ai";
 
-/** Existing purple mole-and-coin mark. Do not swap for a new logo. */
 export const OG_IMAGE = {
-  url: "/brand/mole-coin-icon.png",
-  width: 284,
-  height: 436,
-  alt: "CryptoMole mole and coin",
+  url: "/brand/cryptomole-mark.svg",
+  width: 96,
+  height: 96,
+  alt: "CryptoMole Tunnel mark",
 } as const;
 
 type PageMetaInput = {

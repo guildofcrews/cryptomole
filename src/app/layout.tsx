@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { Inter, JetBrains_Mono, Space_Grotesk } from "next/font/google";
 import Link from "next/link";
-import Image from "next/image";
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { HeaderAuth } from "@/components/HeaderAuth";
@@ -14,7 +13,13 @@ const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin"],
   display: "swap",
-  weight: ["400", "500", "600", "700", "800"],
+});
+
+const spaceGrotesk = Space_Grotesk({
+  variable: "--font-space",
+  subsets: ["latin"],
+  display: "swap",
+  weight: ["500", "600", "700"],
 });
 
 const jetbrainsMono = JetBrains_Mono({
@@ -68,68 +73,60 @@ export const metadata: Metadata = {
 
 function Header() {
   return (
-    <header className="cm-header">
-      <div className="cm-container cm-header__inner">
-        <Link href="/" className="cm-logo" aria-label="Crypto Mole home">
-          <Image
-            src="/brand/mole-coin-icon.png"
-            alt=""
-            width={36}
-            height={46}
-            className="h-9 w-auto"
-            unoptimized
-            priority
-          />
-          <span className="cm-wordmark">
-            crypto<span>mole</span>
-          </span>
-        </Link>
+    <nav className="cm-nav" aria-label="Primary">
+      <Link href="/" className="cm-brand" aria-label="Crypto Mole home">
+        <span className="cm-brand__mark">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/cryptomole-mark.svg" alt="" width={40} height={40} />
+        </span>
+        <span className="cm-brand__word">
+          crypto<span>mole</span>
+        </span>
+      </Link>
 
-        <nav className="cm-nav" aria-label="Primary">
-          <NavLink href="/">Feed</NavLink>
-          <NavLink href="/coins">Coins</NavLink>
-          <NavLink href="/mock-trading">Mock trading</NavLink>
-          <NavLink href="/sources">Sources</NavLink>
-          <NavLink href="/contact">Contact</NavLink>
-        </nav>
-
-        <div className="cm-header__actions">
-          <SearchInput />
-          <HeaderAuth />
-          <Link href="/about" className="cm-btn cm-btn--primary">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-              <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-            </svg>
-            Get alerts
-          </Link>
-        </div>
+      <div className="cm-nav__links">
+        <NavLink href="/">Feed</NavLink>
+        <NavLink href="/coins">Coins</NavLink>
+        <NavLink href="/mock-trading">Mock trading</NavLink>
+        <NavLink href="/sources">Sources</NavLink>
+        <NavLink href="/contact">Contact</NavLink>
       </div>
-    </header>
+
+      <div className="cm-nav__tools">
+        <SearchInput />
+        <Link href="/about" className="cm-iconbtn" aria-label="Alerts">
+          <svg
+            aria-hidden="true"
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+            <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+          </svg>
+        </Link>
+        <HeaderAuth />
+      </div>
+    </nav>
   );
 }
 
 function Footer() {
   return (
     <footer className="cm-footer">
-      <div className="cm-container cm-footer__inner">
-        <span>© Crypto Mole · cryptomole.ai</span>
-        <nav className="cm-footer__nav" aria-label="Footer">
-          <Link href="/contact">Contact</Link>
-          <Link href="/privacy">Privacy</Link>
-          <Link href="/terms">Terms</Link>
-          <Link href="/feed.xml">RSS</Link>
-        </nav>
-        <span>Prices are indicative. News links go to the original source.</span>
-      </div>
+      <span>© Crypto Mole · cryptomole.ai</span>
+      <nav aria-label="Footer">
+        <Link href="/contact">Contact</Link>
+        <Link href="/privacy">Privacy</Link>
+        <Link href="/terms">Terms</Link>
+        <Link href="/feed.xml">RSS</Link>
+      </nav>
+      <span>Prices are indicative. News links go to the original source.</span>
     </footer>
   );
 }
@@ -140,8 +137,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
-      <body className="min-h-screen flex flex-col bg-chat-bg text-foreground antialiased">
+    <html
+      lang="en"
+      className={`${inter.variable} ${spaceGrotesk.variable} ${jetbrainsMono.variable}`}
+    >
+      <body className="cm-page min-h-screen flex flex-col">
         <Header />
         <main className="flex-1">{children}</main>
         <Footer />

@@ -29,7 +29,7 @@ const reasons = [
 
 export default function ContactPage() {
   return (
-    <div className="max-w-3xl mx-auto px-4 py-6 sm:py-8">
+    <div className="cm-page-shell">
       <header className="mb-10">
         <h1 className="text-2xl sm:text-3xl font-semibold gradient-text mb-2">
           Contact
