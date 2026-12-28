@@ -8,6 +8,7 @@ import { CoinLinks } from "@/components/CoinCard";
 import { MarketData } from "@/components/MarketData";
 import { FollowButton } from "@/components/FollowButton";
 import { CoinLogo } from "@/components/CoinLogo";
+import { CoinMethodPanel } from "@/components/mock-trading/CoinMethodPanel";
 import { pageMetadata } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
@@ -144,6 +145,10 @@ export default async function CoinPage({
 
       <Suspense fallback={null}>
         <MarketData coingeckoId={coin.coingeckoId} />
+      </Suspense>
+
+      <Suspense fallback={null}>
+        <CoinMethodPanel slug={slug} />
       </Suspense>
 
       <section>

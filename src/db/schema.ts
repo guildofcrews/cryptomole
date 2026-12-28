@@ -312,10 +312,60 @@ export const webhookEvents = pgTable(
   (t) => [index("webhook_events_received_at_idx").on(t.receivedAt)],
 );
 
+// Signed-in CryptoMole users. google_sub is the stable Google account id.
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  googleSub: text("google_sub").notNull().unique(),
+  email: text("email").notNull(),
+  name: text("name"),
+  avatarUrl: text("avatar_url"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+});
+
+// A user's choice of method and coins from a start time. Shared methods never
+// create a Mach subscription per strategy; mach_subscription_id is for
+// per_strategy methods only.
+export const strategies = pgTable(
+  "strategies",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    methodId: text("method_id")
+      .notNull()
+      .references(() => methods.id),
+    name: text("name").notNull(),
+    machSubscriptionId: integer("mach_subscription_id"),
+    status: text("status").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    stoppedAt: timestamp("stopped_at", { withTimezone: true }),
+  },
+  (t) => [index("strategies_user_id_status_idx").on(t.userId, t.status)],
+);
+
+// When each coin was in a strategy. A coin can leave and later rejoin, so
+// (strategy_id, slug) is not unique; each stay is its own row.
+export const strategyCoins = pgTable(
+  "strategy_coins",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    strategyId: uuid("strategy_id")
+      .notNull()
+      .references(() => strategies.id, { onDelete: "cascade" }),
+    slug: text("slug").notNull(),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull(),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+  },
+  (t) => [index("strategy_coins_strategy_id_slug_idx").on(t.strategyId, t.slug)],
+);
+
 export const methodsRelations = relations(methods, ({ many }) => ({
   coins: many(methodCoins),
   subscriptions: many(methodSubscriptions),
   trades: many(trades),
+  strategies: many(strategies),
 }));
 
 export const methodCoinsRelations = relations(methodCoins, ({ one }) => ({
@@ -336,6 +386,29 @@ export const tradesRelations = relations(trades, ({ one }) => ({
   method: one(methods, {
     fields: [trades.methodId],
     references: [methods.id],
+  }),
+}));
+
+export const usersRelations = relations(users, ({ many }) => ({
+  strategies: many(strategies),
+}));
+
+export const strategiesRelations = relations(strategies, ({ one, many }) => ({
+  user: one(users, {
+    fields: [strategies.userId],
+    references: [users.id],
+  }),
+  method: one(methods, {
+    fields: [strategies.methodId],
+    references: [methods.id],
+  }),
+  coins: many(strategyCoins),
+}));
+
+export const strategyCoinsRelations = relations(strategyCoins, ({ one }) => ({
+  strategy: one(strategies, {
+    fields: [strategyCoins.strategyId],
+    references: [strategies.id],
   }),
 }));
 
@@ -363,3 +436,9 @@ export type Trade = typeof trades.$inferSelect;
 export type NewTrade = typeof trades.$inferInsert;
 export type WebhookEvent = typeof webhookEvents.$inferSelect;
 export type NewWebhookEvent = typeof webhookEvents.$inferInsert;
+export type User = typeof users.$inferSelect;
+export type NewUser = typeof users.$inferInsert;
+export type Strategy = typeof strategies.$inferSelect;
+export type NewStrategy = typeof strategies.$inferInsert;
+export type StrategyCoin = typeof strategyCoins.$inferSelect;
+export type NewStrategyCoin = typeof strategyCoins.$inferInsert;

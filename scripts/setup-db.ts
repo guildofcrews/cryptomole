@@ -162,6 +162,16 @@ async function setupDatabase() {
     }
     console.log("✅ Mach receiver tables ready\n");
 
+    console.log("📋 Applying mock trading users migration...");
+    const usersMigrationSql = readFileSync(
+      join(process.cwd(), "drizzle", "0003_mock_trading_users.sql"),
+      "utf8",
+    );
+    for (const statement of splitSqlStatements(usersMigrationSql)) {
+      await sqlClient.query(statement);
+    }
+    console.log("✅ Mock trading user tables ready\n");
+
     console.log("✅ Schema ready\n");
   } catch (error) {
     console.error("❌ Schema creation failed:", error);
