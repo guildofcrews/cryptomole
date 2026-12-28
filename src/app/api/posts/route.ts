@@ -3,6 +3,7 @@ import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
 import { posts, coins, postCoins, type NewPost, VALID_TOPICS } from "@/db/schema";
 import { eq, inArray, and } from "drizzle-orm";
+import { revalidatePublicContent } from "@/lib/revalidate-public";
 
 type ApiKeyValidation = 
   | { valid: true }
@@ -155,6 +156,11 @@ export async function POST(request: NextRequest) {
       }));
       await db.insert(postCoins).values(postCoinLinks);
     }
+
+    revalidatePublicContent({
+      postId: insertedPost.id,
+      coinSlugs: allSlugs,
+    });
 
     return NextResponse.json(
       {

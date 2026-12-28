@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { getCoinBySlug, getApprovedPostsByCoin } from "@/lib/queries";
+import { getCoinBySlug, getApprovedPostsByCoin, getCoins } from "@/lib/queries";
 import { PostCard } from "@/components/PostCard";
 import { CoinLinks } from "@/components/CoinCard";
 import { MarketData } from "@/components/MarketData";
@@ -11,8 +11,13 @@ import { CoinLogo } from "@/components/CoinLogo";
 import { CoinMethodPanel } from "@/components/mock-trading/CoinMethodPanel";
 import { pageMetadata } from "@/lib/site";
 
-export const dynamic = "force-dynamic";
-export const revalidate = 180;
+export const revalidate = 300;
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  const coins = await getCoins();
+  return coins.map((coin) => ({ slug: coin.slug }));
+}
 
 export async function generateMetadata({
   params,
@@ -143,9 +148,7 @@ export default async function CoinPage({
         <CoinLinks coin={coin} />
       </header>
 
-      <Suspense fallback={null}>
-        <MarketData coingeckoId={coin.coingeckoId} />
-      </Suspense>
+      <MarketData coingeckoId={coin.coingeckoId} />
 
       <Suspense fallback={null}>
         <CoinMethodPanel slug={slug} />

@@ -108,9 +108,18 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    return NextResponse.json({ headlines });
+    return NextResponse.json(
+      { headlines },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
+        },
+      },
+    );
   } catch (error) {
     console.error("Failed to fetch headlines:", error);
     return NextResponse.json({ error: "Failed to fetch headlines" }, { status: 500 });
   }
 }
+
+export const revalidate = 300;
