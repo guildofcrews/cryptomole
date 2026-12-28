@@ -1,5 +1,20 @@
-import { pgTable, text, timestamp, uuid, pgEnum, primaryKey, date, varchar } from "drizzle-orm/pg-core";
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
+import {
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+  pgEnum,
+  primaryKey,
+  date,
+  varchar,
+  boolean,
+  integer,
+  jsonb,
+  numeric,
+  unique,
+  index,
+} from "drizzle-orm/pg-core";
 
 export const postStatusEnum = pgEnum("post_status", [
   "draft",
@@ -199,6 +214,131 @@ export const pageViews = pgTable("page_views", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+// Mach method catalogue. A method is one Mach flow (Lockstep first).
+export const methods = pgTable("methods", {
+  id: text("id").primaryKey(),
+  machFlowId: text("mach_flow_id").notNull().unique(),
+  name: text("name").notNull(),
+  description: text("description"),
+  subscriptionModel: text("subscription_model").notNull(),
+  visible: boolean("visible").notNull().default(false),
+});
+
+// Coin mapping for a method, plus the latest market status pushed by Mach.
+// slug is the CryptoMole coin slug; symbol is the venue instrument (SOLUSDT).
+export const methodCoins = pgTable(
+  "method_coins",
+  {
+    methodId: text("method_id")
+      .notNull()
+      .references(() => methods.id),
+    slug: text("slug").notNull(),
+    symbol: text("symbol").notNull(),
+    venue: text("venue").notNull(),
+    groupNo: integer("group_no"),
+    visible: boolean("visible").notNull().default(false),
+    status: text("status"),
+    liquidity: text("liquidity"),
+    statusCheckedAt: timestamp("status_checked_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.methodId, t.slug] }),
+    unique("method_coins_method_id_symbol_unique").on(t.methodId, t.symbol),
+  ],
+);
+
+// Shared (and per-strategy) Mach subscriptions. Events map here by external_ref.
+export const methodSubscriptions = pgTable("method_subscriptions", {
+  machSubscriptionId: integer("mach_subscription_id").primaryKey(),
+  methodId: text("method_id")
+    .notNull()
+    .references(() => methods.id),
+  externalRef: text("external_ref").notNull().unique(),
+  settings: jsonb("settings").$type<Record<string, unknown>>().notNull(),
+  status: text("status").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Mock trades booked from Mach. Keyed by the Mach subscription and trade id so
+// out-of-order opened/closed/voided events upsert the same row.
+export const trades = pgTable(
+  "trades",
+  {
+    machSubscriptionId: integer("mach_subscription_id").notNull(),
+    tradeId: text("trade_id").notNull(),
+    methodId: text("method_id")
+      .notNull()
+      .references(() => methods.id),
+    slug: text("slug").notNull(),
+    symbol: text("symbol").notNull(),
+    venue: text("venue").notNull(),
+    baseAsset: text("base_asset").notNull(),
+    quoteAsset: text("quote_asset").notNull(),
+    side: text("side").notNull(),
+    status: text("status").notNull(),
+    entryTime: timestamp("entry_time", { withTimezone: true }).notNull(),
+    entryPrice: numeric("entry_price").notNull(),
+    exitTime: timestamp("exit_time", { withTimezone: true }),
+    exitPrice: numeric("exit_price"),
+    exitReason: text("exit_reason"),
+    net: numeric("net"),
+    bookedNet: numeric("booked_net"),
+    result: text("result"),
+    feeRate: numeric("fee_rate"),
+    holdMinutes: numeric("hold_minutes"),
+    fillQuality: text("fill_quality"),
+    revision: integer("revision").notNull().default(0),
+    voidReason: text("void_reason"),
+    extra: jsonb("extra")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    source: text("source").notNull(),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.machSubscriptionId, t.tradeId] })],
+);
+
+// Dedup ledger for inbound CloudEvent ids. Retain rows for 45 days; pruning
+// uses received_at and is intentionally not part of the receiver.
+export const webhookEvents = pgTable(
+  "webhook_events",
+  {
+    id: text("id").primaryKey(),
+    type: text("type").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("webhook_events_received_at_idx").on(t.receivedAt)],
+);
+
+export const methodsRelations = relations(methods, ({ many }) => ({
+  coins: many(methodCoins),
+  subscriptions: many(methodSubscriptions),
+  trades: many(trades),
+}));
+
+export const methodCoinsRelations = relations(methodCoins, ({ one }) => ({
+  method: one(methods, {
+    fields: [methodCoins.methodId],
+    references: [methods.id],
+  }),
+}));
+
+export const methodSubscriptionsRelations = relations(methodSubscriptions, ({ one }) => ({
+  method: one(methods, {
+    fields: [methodSubscriptions.methodId],
+    references: [methods.id],
+  }),
+}));
+
+export const tradesRelations = relations(trades, ({ one }) => ({
+  method: one(methods, {
+    fields: [trades.methodId],
+    references: [methods.id],
+  }),
+}));
+
 export type Coin = typeof coins.$inferSelect;
 export type NewCoin = typeof coins.$inferInsert;
 export type Category = typeof categories.$inferSelect;
@@ -213,3 +353,13 @@ export type CoinClass = typeof coinClassEnum.enumValues[number];
 export type PageView = typeof pageViews.$inferSelect;
 export type NewPageView = typeof pageViews.$inferInsert;
 export type DeviceType = typeof deviceTypeEnum.enumValues[number];
+export type Method = typeof methods.$inferSelect;
+export type NewMethod = typeof methods.$inferInsert;
+export type MethodCoin = typeof methodCoins.$inferSelect;
+export type NewMethodCoin = typeof methodCoins.$inferInsert;
+export type MethodSubscription = typeof methodSubscriptions.$inferSelect;
+export type NewMethodSubscription = typeof methodSubscriptions.$inferInsert;
+export type Trade = typeof trades.$inferSelect;
+export type NewTrade = typeof trades.$inferInsert;
+export type WebhookEvent = typeof webhookEvents.$inferSelect;
+export type NewWebhookEvent = typeof webhookEvents.$inferInsert;
