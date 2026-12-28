@@ -19,7 +19,8 @@ export async function GET(request: Request) {
   const origin = requestOrigin(request);
   const credentials = googleCredentials();
   const secret = sessionSecret();
-  const returnTo = safeReturnTo(new URL(request.url).searchParams.get("returnTo"));
+  const params = new URL(request.url).searchParams;
+  const returnTo = safeReturnTo(params.get("next") ?? params.get("returnTo"));
 
   if (!credentials || !secret) {
     const fallback = new URL("/mock-trading", origin);

@@ -13,6 +13,7 @@ import {
   formatWinRate,
   pnlClass,
 } from "@/lib/trading/format";
+import { AUTH_CHANGED_EVENT } from "@/lib/auth/header";
 import { LocalTime } from "./LocalTime";
 
 type Strategy = {
@@ -110,11 +111,16 @@ export function StrategyDetail({ id }: { id: string }) {
       await load();
     }
     void refresh();
+    function onAuthChanged() {
+      void refresh();
+    }
+    window.addEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
     const timer = window.setInterval(() => {
       void refresh();
     }, 60_000);
     return () => {
       cancelled = true;
+      window.removeEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
       window.clearInterval(timer);
     };
   }, [load]);

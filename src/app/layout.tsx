@@ -4,6 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
+import { HeaderAuth } from "@/components/HeaderAuth";
 import { NavLink } from "@/components/NavLink";
 import { SearchInput } from "@/components/SearchInput";
 import { OG_IMAGE, SITE_NAME, SITE_URL } from "@/lib/site";
@@ -94,6 +95,7 @@ function Header() {
 
         <div className="cm-header__actions">
           <SearchInput />
+          <HeaderAuth />
           <Link href="/about" className="cm-btn cm-btn--primary">
             <svg
               viewBox="0 0 24 24"

@@ -10,6 +10,7 @@ import {
   formatWinRate,
   pnlClass,
 } from "@/lib/trading/format";
+import { AUTH_CHANGED_EVENT, notifyAuthChanged } from "@/lib/auth/header";
 import { LocalTime } from "./LocalTime";
 
 type User = {
@@ -118,8 +119,13 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
       setStrategies(strategiesJson.strategies ?? []);
     }
     void loadInitial();
+    function onAuthChanged() {
+      void loadInitial();
+    }
+    window.addEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
     return () => {
       cancelled = true;
+      window.removeEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
     };
   }, []);
 
@@ -131,6 +137,7 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
     await fetch("/api/auth/logout", { method: "POST" });
     setUser(null);
     setStrategies([]);
+    notifyAuthChanged();
   }
 
   async function removeStrategy(id: string) {

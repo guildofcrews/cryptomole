@@ -54,6 +54,21 @@ describe("public page caching", () => {
     assert.match(readSrc("src/app/api/admin/approve/route.ts"), /revalidatePublicContent/);
   });
 
+  it("keeps the root layout free of request-time auth so public pages stay cacheable", () => {
+    const layout = readSrc("src/app/layout.tsx");
+    assert.doesNotMatch(layout, /cookies\(/);
+    assert.doesNotMatch(layout, /headers\(/);
+    assert.doesNotMatch(layout, /from ["']next\/headers["']/);
+    assert.doesNotMatch(layout, /getCurrentUser/);
+    assert.match(layout, /HeaderAuth/);
+
+    const headerAuth = readSrc("src/components/HeaderAuth.tsx");
+    assert.match(headerAuth, /["']use client["']/);
+    assert.match(headerAuth, /\/api\/me/);
+    assert.match(headerAuth, /cache:\s*["']no-store["']/);
+    assert.match(headerAuth, /credentials:\s*["']same-origin["']/);
+  });
+
   it("keeps ingest, webhook, cron, and price routes dynamic", () => {
     assert.match(readSrc("src/app/api/cron/reconcile/route.ts"), /force-dynamic/);
     assert.match(readSrc("src/app/api/prices/route.ts"), /force-dynamic/);
