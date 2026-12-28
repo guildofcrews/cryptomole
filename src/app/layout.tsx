@@ -87,6 +87,7 @@ function Header() {
         <nav className="cm-nav" aria-label="Primary">
           <NavLink href="/">Feed</NavLink>
           <NavLink href="/coins">Coins</NavLink>
+          <NavLink href="/mock-trading">Mock trading</NavLink>
           <NavLink href="/sources">Sources</NavLink>
           <NavLink href="/contact">Contact</NavLink>
         </nav>

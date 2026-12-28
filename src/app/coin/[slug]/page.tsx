@@ -8,6 +8,7 @@ import { CoinLinks } from "@/components/CoinCard";
 import { MarketData } from "@/components/MarketData";
 import { FollowButton } from "@/components/FollowButton";
 import { CoinLogo } from "@/components/CoinLogo";
+import { CoinMethodPanel } from "@/components/mock-trading/CoinMethodPanel";
 import { pageMetadata } from "@/lib/site";
 
 export const revalidate = 300;
@@ -148,6 +149,10 @@ export default async function CoinPage({
       </header>
 
       <MarketData coingeckoId={coin.coingeckoId} />
+
+      <Suspense fallback={null}>
+        <CoinMethodPanel slug={slug} />
+      </Suspense>
 
       <section>
         <h2 className="text-lg font-semibold text-white mb-4">
