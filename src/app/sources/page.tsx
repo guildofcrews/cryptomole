@@ -3,8 +3,7 @@ import Link from "next/link";
 import { getCoins } from "@/lib/queries";
 import { CoinLogo } from "@/components/CoinLogo";
 
-export const dynamic = "force-dynamic";
-export const revalidate = 180;
+export const revalidate = 300;
 
 export const metadata = {
   title: "Official Sources | cryptomole",

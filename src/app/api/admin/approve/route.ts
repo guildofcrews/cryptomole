@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
-import { posts } from "@/db/schema";
+import { posts, coins, postCoins } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { revalidatePublicContent } from "@/lib/revalidate-public";
 
 type ApiKeyValidation = 
   | { valid: true }
@@ -103,6 +104,27 @@ export async function POST(request: NextRequest) {
       .returning();
 
     const updatedPost = updatedPosts[0];
+
+    const primaryCoin = await db
+      .select({ slug: coins.slug })
+      .from(coins)
+      .where(eq(coins.id, existingPost.coinId));
+    const linkedCoins = await db
+      .select({ slug: coins.slug })
+      .from(postCoins)
+      .innerJoin(coins, eq(postCoins.coinId, coins.id))
+      .where(eq(postCoins.postId, postId));
+
+    revalidatePublicContent({
+      postId,
+      coinSlugs: [
+        ...new Set(
+          [primaryCoin[0]?.slug, ...linkedCoins.map((coin) => coin.slug)].filter(
+            (slug): slug is string => Boolean(slug),
+          ),
+        ),
+      ],
+    });
 
     return NextResponse.json({
       success: true,

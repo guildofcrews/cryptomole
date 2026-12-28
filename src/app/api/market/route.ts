@@ -14,6 +14,7 @@ interface CoinMarketData {
   price_change_percentage_24h: number;
   market_cap: number;
   market_cap_rank: number | null;
+  total_volume: number;
   sparkline_in_7d?: { price: number[] };
 }
 
@@ -41,6 +42,7 @@ export async function GET(request: NextRequest) {
       priceChange24h: coin.price_change_percentage_24h ?? 0,
       marketCap: coin.market_cap,
       rank: coin.market_cap_rank,
+      volume24h: coin.total_volume ?? 0,
       sparkline: coin.sparkline_in_7d?.price ?? [],
     }));
 

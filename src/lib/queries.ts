@@ -129,6 +129,54 @@ export async function getCoinsByCategory(categorySlug: string): Promise<Coin[]> 
   }
 }
 
+export async function getCoinCategorySlugs(): Promise<Record<string, string[]>> {
+  try {
+    const rows = await db
+      .select({
+        coinSlug: coins.slug,
+        categorySlug: categories.slug,
+      })
+      .from(coinCategories)
+      .innerJoin(coins, eq(coinCategories.coinId, coins.id))
+      .innerJoin(categories, eq(coinCategories.categoryId, categories.id));
+
+    const map: Record<string, string[]> = {};
+    for (const row of rows) {
+      const list = map[row.coinSlug] ?? [];
+      list.push(row.categorySlug);
+      map[row.coinSlug] = list;
+    }
+    return map;
+  } catch (error) {
+    console.error("Failed to fetch coin category slugs:", error);
+    return {};
+  }
+}
+
+export async function getCoinSubcategorySlugs(): Promise<Record<string, string[]>> {
+  try {
+    const rows = await db
+      .select({
+        coinSlug: coins.slug,
+        subcategorySlug: subcategories.slug,
+      })
+      .from(coinSubcategories)
+      .innerJoin(coins, eq(coinSubcategories.coinId, coins.id))
+      .innerJoin(subcategories, eq(coinSubcategories.subcategoryId, subcategories.id));
+
+    const map: Record<string, string[]> = {};
+    for (const row of rows) {
+      const list = map[row.coinSlug] ?? [];
+      list.push(row.subcategorySlug);
+      map[row.coinSlug] = list;
+    }
+    return map;
+  } catch (error) {
+    console.error("Failed to fetch coin subcategory slugs:", error);
+    return {};
+  }
+}
+
 export async function getCoinsBySubcategory(subcategorySlug: string): Promise<Coin[]> {
   try {
     const sub = await db.select().from(subcategories).where(eq(subcategories.slug, subcategorySlug));

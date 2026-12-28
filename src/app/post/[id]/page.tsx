@@ -2,12 +2,17 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { format } from "date-fns";
-import { getPostById } from "@/lib/queries";
+import { getApprovedPosts, getPostById } from "@/lib/queries";
 import { CoinLogo } from "@/components/CoinLogo";
 import { pageMetadata } from "@/lib/site";
 
-export const dynamic = "force-dynamic";
-export const revalidate = 180;
+export const revalidate = 3600;
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  const posts = await getApprovedPosts(500);
+  return posts.map((post) => ({ id: post.id }));
+}
 
 const sourceLabels: Record<string, string> = {
   x: "X/Twitter",
