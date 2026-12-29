@@ -11,7 +11,7 @@ import {
   type Category,
   type Subcategory,
 } from "@/db";
-import { desc, eq, and, inArray, sql, isNotNull, gte } from "drizzle-orm";
+import { desc, eq, and, inArray, sql, isNotNull, gte, notInArray } from "drizzle-orm";
 
 export type PostWithCoin = Post & { coin: Coin };
 
@@ -540,6 +540,100 @@ export async function getCoinCountsForPosts(
   } catch (error) {
     console.error("Failed to count posts by coin:", error);
     return {};
+  }
+}
+
+export type FeedPost = {
+  id: string;
+  title: string;
+  sourceType: string;
+  publishedAt: Date | null;
+  coin: { slug: string; name: string; ticker: string };
+};
+
+export async function getFeedPosts(options: {
+  slugs?: string[];
+  sourceType?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{ posts: FeedPost[]; total: number }> {
+  const limit = Math.min(Math.max(options.limit ?? 20, 1), 50);
+  const offset = Math.max(options.offset ?? 0, 0);
+
+  try {
+    const conditions = [eq(posts.status, "approved")];
+    if (options.slugs) {
+      if (options.slugs.length === 0) return { posts: [], total: 0 };
+      conditions.push(inArray(coins.slug, options.slugs));
+    }
+    if (options.sourceType && options.sourceType !== "all") {
+      const allowed = posts.sourceType.enumValues as readonly string[];
+      if (!allowed.includes(options.sourceType)) {
+        return { posts: [], total: 0 };
+      }
+      conditions.push(
+        eq(posts.sourceType, options.sourceType as (typeof posts.sourceType.enumValues)[number]),
+      );
+    }
+
+    const where = and(...conditions);
+    const [rows, totalRows] = await Promise.all([
+      db
+        .select({
+          id: posts.id,
+          title: posts.title,
+          sourceType: posts.sourceType,
+          publishedAt: posts.publishedAt,
+          coinSlug: coins.slug,
+          coinName: coins.name,
+          coinTicker: coins.ticker,
+        })
+        .from(posts)
+        .innerJoin(coins, eq(posts.coinId, coins.id))
+        .where(where)
+        .orderBy(desc(posts.publishedAt))
+        .limit(limit)
+        .offset(offset),
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(posts)
+        .innerJoin(coins, eq(posts.coinId, coins.id))
+        .where(where),
+    ]);
+
+    return {
+      posts: rows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        sourceType: row.sourceType,
+        publishedAt: row.publishedAt,
+        coin: { slug: row.coinSlug, name: row.coinName, ticker: row.coinTicker },
+      })),
+      total: Number(totalRows[0]?.count ?? 0),
+    };
+  } catch (error) {
+    console.error("Failed to fetch feed posts:", error);
+    return { posts: [], total: 0 };
+  }
+}
+
+export async function countTodayPostsOutsideSlugs(slugs: string[]): Promise<number> {
+  try {
+    const start = new Date();
+    start.setUTCHours(0, 0, 0, 0);
+    const conditions = [eq(posts.status, "approved"), gte(posts.publishedAt, start)];
+    if (slugs.length > 0) {
+      conditions.push(notInArray(coins.slug, slugs));
+    }
+    const result = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(posts)
+      .innerJoin(coins, eq(posts.coinId, coins.id))
+      .where(and(...conditions));
+    return Number(result[0]?.count ?? 0);
+  } catch (error) {
+    console.error("Failed to count other-coin stories:", error);
+    return 0;
   }
 }
 
