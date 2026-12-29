@@ -1,10 +1,18 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import {
+  useEffect,
+  useState,
+  useMemo,
+  useCallback,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import Link from "next/link";
 import { useFollowedCoins } from "@/hooks/useFollowedCoins";
 import { formatPrice } from "@/lib/coingecko";
 import { CoinLogo } from "@/components/CoinLogo";
+import { AUTH_CHANGED_EVENT } from "@/lib/auth/header";
 
 interface Category {
   slug: string;
@@ -31,7 +39,6 @@ interface MarketData {
   id: string;
   price: number;
   priceChange24h: number;
-  sparkline: number[];
 }
 
 interface HomeFeedProps {
@@ -43,7 +50,7 @@ interface HomeFeedProps {
 }
 
 const SOURCES = [
-  { key: "all", label: "All" },
+  { key: "all", label: "All types" },
   { key: "x", label: "X posts" },
   { key: "blog", label: "Blogs" },
   { key: "announcement", label: "Announcements" },
@@ -55,16 +62,25 @@ const sourceLabels: Record<string, string> = {
   blog: "Blog",
   announcement: "Announcement",
   call: "Call",
-  inbox: "Inbox",
+  inbox: "Mole tip",
   mole: "Mole tip",
   other: "Other",
 };
+
+const SCOPE_KEY = "cm-feed-scope";
+const PAGE_SIZE = 20;
+
+type FeedScope = "mine" | "all";
 
 function formatStoryDate(value: Date | string | null): string {
   if (!value) return "—";
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
 }
 
 function formatDelta(pct: number): string {
@@ -74,20 +90,39 @@ function formatDelta(pct: number): string {
   return `${abs}%`;
 }
 
-function sparkPath(vals: number[]): string {
-  if (vals.length < 2) return "";
-  const w = 84;
-  const h = 32;
-  const min = Math.min(...vals);
-  const max = Math.max(...vals);
-  const range = max - min || 1;
-  return vals
-    .map((v, i) => {
-      const x = (i / (vals.length - 1)) * (w - 4) + 2;
-      const y = h - 2 - ((v - min) / range) * (h - 4);
-      return `${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
-    })
-    .join(" ");
+const scopeSubscribers = new Set<() => void>();
+
+function readSavedScope(): FeedScope {
+  try {
+    return localStorage.getItem(SCOPE_KEY) === "all" ? "all" : "mine";
+  } catch {
+    return "mine";
+  }
+}
+
+function saveScope(scope: FeedScope) {
+  try {
+    localStorage.setItem(SCOPE_KEY, scope);
+  } catch {
+    // ignore
+  }
+  scopeSubscribers.forEach((cb) => cb());
+}
+
+function subscribeScope(callback: () => void): () => void {
+  scopeSubscribers.add(callback);
+  const handler = (event: StorageEvent) => {
+    if (event.key === SCOPE_KEY || event.key === null) callback();
+  };
+  window.addEventListener("storage", handler);
+  return () => {
+    scopeSubscribers.delete(callback);
+    window.removeEventListener("storage", handler);
+  };
+}
+
+function getScopeServerSnapshot(): FeedScope {
+  return "mine";
 }
 
 type PriceStatus = "live" | "stale" | "paused";
@@ -192,16 +227,33 @@ export function HomeFeed({
   coinCounts7d,
 }: HomeFeedProps) {
   const { followedSlugs, isLoaded } = useFollowedCoins();
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  const preferredScope = useSyncExternalStore(
+    subscribeScope,
+    readSavedScope,
+    getScopeServerSnapshot
+  );
   const [selectedCoin, setSelectedCoin] = useState<string>("all");
   const [selectedSource, setSelectedSource] = useState<string>("all");
+  const [feedPosts, setFeedPosts] = useState<Post[]>([]);
+  const [feedTotal, setFeedTotal] = useState(0);
+  const [otherToday, setOtherToday] = useState(0);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [marketData, setMarketData] = useState<Record<string, MarketData>>({});
   const [priceFlash, setPriceFlash] = useState<Record<string, "up" | "down" | null>>({});
   const flashTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const feedRequestId = useRef(0);
 
   const followedCoins = useMemo(
     () => allCoins.filter((c) => followedSlugs.includes(c.slug)),
     [allCoins, followedSlugs]
   );
+
+  const canUseMine = signedIn === true && followedSlugs.length > 0;
+  const scope: FeedScope = canUseMine ? preferredScope : "all";
+  const feedKey = `${scope}|${followedSlugs.join(",")}|${selectedSource}|${selectedCoin}`;
+  const feedLoading = loadedKey !== feedKey;
 
   const coingeckoIdsList = useMemo(
     () => followedCoins.filter((c) => c.coingeckoId).map((c) => c.coingeckoId!),
@@ -232,7 +284,6 @@ export function HomeFeed({
           id: quote.id,
           price: quote.price,
           priceChange24h: existing?.priceChange24h ?? 0,
-          sparkline: existing?.sparkline ?? [],
         },
       };
     });
@@ -242,6 +293,35 @@ export function HomeFeed({
     coingeckoIdsList,
     handlePriceQuote
   );
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadMe() {
+      try {
+        const response = await fetch("/api/me", {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        if (cancelled) return;
+        setSignedIn(response.ok);
+      } catch {
+        if (!cancelled) setSignedIn(false);
+      }
+    }
+
+    void loadMe();
+
+    function onAuthChanged() {
+      void loadMe();
+    }
+
+    window.addEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
+    };
+  }, []);
 
   useEffect(() => {
     const ids = coingeckoIdsList.join(",");
@@ -260,9 +340,6 @@ export function HomeFeed({
               id: coin.id,
               price: existing?.price ?? coin.price,
               priceChange24h: coin.priceChange24h ?? existing?.priceChange24h ?? 0,
-              sparkline: coin.sparkline?.length
-                ? coin.sparkline
-                : existing?.sparkline ?? [],
             };
           }
           return map;
@@ -282,6 +359,96 @@ export function HomeFeed({
     };
   }, []);
 
+  const loadFeed = useCallback(
+    async (offset: number, append: boolean) => {
+      const requestId = ++feedRequestId.current;
+
+      const params = new URLSearchParams({
+        scope,
+        slugs: followedSlugs.join(","),
+        source: selectedSource,
+        coin: selectedCoin,
+        limit: String(PAGE_SIZE),
+        offset: String(offset),
+      });
+
+      try {
+        const response = await fetch(`/api/feed?${params.toString()}`, {
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("Failed to fetch feed");
+        const data = (await response.json()) as {
+          posts?: Post[];
+          total?: number;
+          otherToday?: number;
+        };
+        if (requestId !== feedRequestId.current) return;
+        const posts = Array.isArray(data.posts) ? data.posts : [];
+        setFeedPosts((prev) => (append ? [...prev, ...posts] : posts));
+        setFeedTotal(Number(data.total ?? 0));
+        setOtherToday(Number(data.otherToday ?? 0));
+        if (!append) setLoadedKey(feedKey);
+      } catch (error) {
+        console.error(error);
+        if (requestId !== feedRequestId.current) return;
+        if (!append) {
+          setFeedPosts([]);
+          setFeedTotal(0);
+          setOtherToday(0);
+          setLoadedKey(feedKey);
+        }
+      }
+    },
+    [scope, followedSlugs, selectedSource, selectedCoin, feedKey]
+  );
+
+  useEffect(() => {
+    if (!isLoaded || signedIn === null) return;
+
+    const requestId = ++feedRequestId.current;
+    const params = new URLSearchParams({
+      scope,
+      slugs: followedSlugs.join(","),
+      source: selectedSource,
+      coin: selectedCoin,
+      limit: String(PAGE_SIZE),
+      offset: "0",
+    });
+
+    fetch(`/api/feed?${params.toString()}`, { cache: "no-store" })
+      .then((response) => {
+        if (!response.ok) throw new Error("Failed to fetch feed");
+        return response.json() as Promise<{
+          posts?: Post[];
+          total?: number;
+          otherToday?: number;
+        }>;
+      })
+      .then((data) => {
+        if (requestId !== feedRequestId.current) return;
+        setFeedPosts(Array.isArray(data.posts) ? data.posts : []);
+        setFeedTotal(Number(data.total ?? 0));
+        setOtherToday(Number(data.otherToday ?? 0));
+        setLoadedKey(feedKey);
+      })
+      .catch((error) => {
+        console.error(error);
+        if (requestId !== feedRequestId.current) return;
+        setFeedPosts([]);
+        setFeedTotal(0);
+        setOtherToday(0);
+        setLoadedKey(feedKey);
+      });
+  }, [
+    isLoaded,
+    signedIn,
+    scope,
+    followedSlugs,
+    selectedSource,
+    selectedCoin,
+    feedKey,
+  ]);
+
   const handleCoinClick = useCallback((slug: string) => {
     setSelectedCoin((prev) => (prev === slug && slug !== "all" ? "all" : slug));
   }, []);
@@ -290,21 +457,18 @@ export function HomeFeed({
     setSelectedSource(src);
   }, []);
 
-  const filteredPosts = useMemo(() => {
-    return initialPosts.filter((post) => {
-      const matchesCoin =
-        selectedCoin === "all" ||
-        (selectedCoin === "followed"
-          ? followedSlugs.includes(post.coin.slug)
-          : post.coin.slug === selectedCoin);
-      const matchesSource =
-        selectedSource === "all" || post.sourceType === selectedSource;
-      return matchesCoin && matchesSource;
-    });
-  }, [initialPosts, selectedCoin, selectedSource, followedSlugs]);
+  const handleScopeClick = useCallback(
+    (next: FeedScope) => {
+      if (next === "mine" && !canUseMine) return;
+      saveScope(next);
+      setSelectedCoin("all");
+    },
+    [canUseMine]
+  );
 
-  const topPost = filteredPosts[0];
-  const restPosts = filteredPosts.slice(1);
+  const topPost = feedPosts[0];
+  const restPosts = feedPosts.slice(1);
+  const canLoadMore = feedPosts.length < feedTotal;
 
   const activityData = useMemo(() => {
     const counts: { name: string; count: number }[] = [];
@@ -316,7 +480,7 @@ export function HomeFeed({
 
   const maxActivity = Math.max(...activityData.map((a) => a.count), 1);
 
-  const [currentTime, setCurrentTime] = useState<number>(() => Date.now());
+  const [currentTime, setCurrentTime] = useState(0);
   useEffect(() => {
     const interval = setInterval(() => setCurrentTime(Date.now()), 1000);
     return () => clearInterval(interval);
@@ -325,93 +489,73 @@ export function HomeFeed({
   const liveStatusText = useMemo(() => {
     if (priceStatus === "stale") return "Reconnecting prices…";
     if (priceStatus === "paused") return "Prices paused";
-    if (lastTick == null) {
+    if (lastTick == null || currentTime === 0) {
       return coingeckoIdsList.length ? "Fetching prices…" : "Prices live";
     }
     const ago = Math.max(0, Math.round((currentTime - lastTick) / 1000));
     return `Prices live · ${ago < 2 ? "just now" : `${ago}s ago`}`;
   }, [priceStatus, lastTick, currentTime, coingeckoIdsList.length]);
 
-  const feedLabel =
-    selectedCoin === "all"
-      ? `All ${followedCoins.length} coins you follow`
-      : followedCoins.find((c) => c.slug === selectedCoin)?.name || "Selected";
-
-  if (!isLoaded) {
+  if (!isLoaded || signedIn === null) {
     return (
-      <div className="cm-main">
+      <div className="cm-main cm-main--home">
         <div className="animate-pulse space-y-4">
           <div className="h-8 w-48 bg-white/10 rounded" />
-          <div className="h-64 bg-white/5 rounded-xl" />
+          <div className="h-16 bg-white/5 rounded-xl" />
         </div>
       </div>
     );
   }
 
   return (
-    <div className="cm-main">
+    <div className="cm-main cm-main--home">
       <header className="cm-hero">
         <div className="cm-hero__text">
           <div className="cm-eyebrow cm-eyebrow--live">
             <span className="cm-dot cm-dot--halo" />
             Live · straight from project teams
           </div>
-          <h1 className="cm-h1">
+          <h1 className="cm-h1 cm-h1--compact">
             Crypto news, straight <em>from the source.</em>
           </h1>
-          <p className="cm-lede">
+          <p className="cm-lede cm-lede--compact">
             Official news from the teams behind each coin: their X accounts, blogs
             and community calls, plus our{" "}
             <Link href="/about">moles on project teams</Link> who flag updates
-            shared in channels you&apos;d likely miss. Surfaced here the moment it
-            lands.
+            shared in channels you&apos;d likely miss.
           </p>
-          <div className="cm-hero__actions">
-            <Link href="/about" className="cm-btn cm-btn--primary">
-              <svg
-                aria-hidden="true"
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-              </svg>
-              Get alerts for my coins
-            </Link>
-            <Link href="/coins" className="cm-btn">
-              Browse all {allCoins.length} coins
-            </Link>
-          </div>
         </div>
-        <div className="cm-stats">
-          <div className="cm-stat">
-            <div className="cm-stat__num">{allCoins.length}</div>
-            <div className="cm-stat__label">coins tracked</div>
-          </div>
-          <div className="cm-stat">
-            <div className="cm-stat__num">{followedSlugs.length}</div>
-            <div className="cm-stat__label">in your burrow</div>
-          </div>
-          <div className="cm-stat">
-            <div className="cm-stat__num cm-stat__num--accent">{initialPosts.length}</div>
-            <div className="cm-stat__label">new stories</div>
-          </div>
+        <div className="cm-hero__actions">
+          <Link href="/about" className="cm-btn cm-btn--sm cm-btn--primary">
+            <svg
+              aria-hidden="true"
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+              <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+            </svg>
+            Get alerts for my coins
+          </Link>
+          <Link href="/coins" className="cm-btn cm-btn--sm">
+            Browse all {allCoins.length} coins
+          </Link>
         </div>
       </header>
 
-      <section className="cm-section" aria-labelledby="burrow-title">
+      <section className="cm-section cm-section--tight" aria-labelledby="burrow-title">
         <div className="cm-section__head">
           <div className="cm-section__title">
-            <h2 id="burrow-title" className="cm-h2">
+            <h2 id="burrow-title" className="cm-h2 cm-h2--sm">
               Your burrow
             </h2>
-            <span className="cm-sub">
+            <span className="cm-sub cm-sub--sm">
               Following {followedSlugs.length} of {allCoins.length} coins · tap a
               coin to filter the feed
             </span>
@@ -435,35 +579,7 @@ export function HomeFeed({
             <Link href="/coins">Manage coins →</Link>
           </div>
         </div>
-        <div className="cm-coins">
-          <button
-            type="button"
-            className={`cm-coin cm-coin--all${selectedCoin === "all" ? " is-selected" : ""}`}
-            aria-pressed={selectedCoin === "all"}
-            onClick={() => handleCoinClick("all")}
-          >
-            <span className="cm-coin__allicon">
-              <svg
-                aria-hidden="true"
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
-                <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
-                <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
-                <rect x="13.5" y="13.5" width="7" height="7" rx="1.5" />
-              </svg>
-            </span>
-            <span>
-              <span className="cm-coin__alltitle">All coins</span>
-              <span className="cm-coin__allsub">{initialPosts.length} stories</span>
-            </span>
-          </button>
-
+        <div className="cm-strip">
           {followedCoins.map((coin) => {
             const market = coin.coingeckoId ? marketData[coin.coingeckoId] : null;
             const change = market?.priceChange24h ?? 0;
@@ -471,8 +587,6 @@ export function HomeFeed({
             const isUp = change > 0;
             const postCount = coinCounts[coin.slug] || 0;
             const flash = coin.coingeckoId ? priceFlash[coin.coingeckoId] : null;
-            const spark = market?.sparkline ?? [];
-            const path = sparkPath(spark);
 
             return (
               <button
@@ -480,35 +594,21 @@ export function HomeFeed({
                 type="button"
                 className={`cm-coin${selectedCoin === coin.slug ? " is-selected" : ""}`}
                 aria-pressed={selectedCoin === coin.slug}
-                aria-label={`${coin.name}, ${market ? formatPrice(market.price) : "—"}, ${market ? formatDelta(change) : "—"} over 24 hours, ${postCount} new stories`}
+                aria-label={`Filter the feed to ${coin.name}`}
                 onClick={() => handleCoinClick(coin.slug)}
               >
-                <span className="cm-coin__top">
-                  <span className="cm-coin__id">
-                    <CoinLogo slug={coin.slug} ticker={coin.ticker} size="md" />
-                    <span className="cm-coin__ticker">{coin.ticker}</span>
-                    <span className="cm-coin__name">{coin.name}</span>
+                <CoinLogo slug={coin.slug} ticker={coin.ticker} size="sm" />
+                <span className="cm-coin__main">
+                  <span className="cm-coin__ticker">{coin.ticker}</span>
+                  <span className="cm-coin__price" data-flash={flash || undefined}>
+                    {market ? formatPrice(market.price) : "—"}
                   </span>
-                  <span className="cm-badge">{postCount} new</span>
                 </span>
-                <span className="cm-coin__bottom">
-                  <span>
-                    <span className="cm-coin__price" data-flash={flash || undefined}>
-                      {market ? formatPrice(market.price) : "—"}
-                    </span>
-                    <span className={`cm-delta${isUp ? " is-up" : ""}${isDown ? " is-down" : ""}`}>
-                      {market ? formatDelta(change) : "—"}
-                    </span>
+                <span className="cm-coin__side">
+                  <span className={`cm-delta${isUp ? " is-up" : ""}${isDown ? " is-down" : ""}`}>
+                    {market ? formatDelta(change) : "—"}
                   </span>
-                  {path ? (
-                    <svg
-                      className={`cm-spark${isUp ? " is-up" : ""}${isDown ? " is-down" : ""}`}
-                      aria-hidden="true"
-                      viewBox="0 0 84 32"
-                    >
-                      <path d={path} />
-                    </svg>
-                  ) : null}
+                  <span className="cm-coin__new">{postCount} new</span>
                 </span>
               </button>
             );
@@ -517,20 +617,35 @@ export function HomeFeed({
       </section>
 
       <div className="cm-layout">
-        <section className="cm-section cm-feed">
-          <div className="cm-section__head">
-            <div className="cm-section__title">
+        <section className="cm-feed" data-cm-scope={scope}>
+          <div className="cm-feed__head">
+            <div className="cm-feed__title">
               <h2 className="cm-h2">The dig</h2>
-              <span className="cm-sub">
-                {feedLabel} · {filteredPosts.length} stories
-              </span>
+              <div className="cm-scope" role="group" aria-label="Whose news to show">
+                <button
+                  type="button"
+                  className="cm-scope__btn"
+                  aria-pressed={scope === "mine"}
+                  onClick={() => handleScopeClick("mine")}
+                >
+                  My coins<span>{followedSlugs.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className="cm-scope__btn"
+                  aria-pressed={scope === "all"}
+                  onClick={() => handleScopeClick("all")}
+                >
+                  All coins<span>{allCoins.length}</span>
+                </button>
+              </div>
             </div>
-            <div className="cm-seg" role="tablist" aria-label="Story type">
+            <div className="cm-types" role="tablist" aria-label="Story type">
               {SOURCES.map((src) => (
                 <button
                   key={src.key}
                   type="button"
-                  className={`cm-seg__item${selectedSource === src.key ? " is-active" : ""}`}
+                  className={`cm-types__item${selectedSource === src.key ? " is-active" : ""}`}
                   aria-pressed={selectedSource === src.key}
                   onClick={() => handleSourceClick(src.key)}
                 >
@@ -539,24 +654,41 @@ export function HomeFeed({
               ))}
             </div>
           </div>
+          <p className="cm-feed__note">
+            {scope === "mine"
+              ? `Only the ${followedSlugs.length} coins in your burrow`
+              : "Every coin we track · stories from your burrow are marked"}
+            {feedTotal > 0 ? ` · ${feedTotal} stories` : ""}
+          </p>
 
           <div aria-live="polite">
-            {filteredPosts.length === 0 ? (
+            {feedLoading ? (
+              <div className="cm-empty">Loading stories…</div>
+            ) : feedPosts.length === 0 ? (
               <div className="cm-empty">
                 Nothing has surfaced for this filter yet. The mole is still digging.
               </div>
             ) : (
               <>
-                {topPost ? <FeaturedPost post={topPost} /> : null}
+                {topPost ? (
+                  <FeaturedPost
+                    post={topPost}
+                    inBurrow={scope === "all" && followedSlugs.includes(topPost.coin.slug)}
+                  />
+                ) : null}
 
                 {restPosts.length > 0 ? (
                   <>
-                    <div className="cm-divider">
-                      DEEPER<span>earlier this week</span>
-                    </div>
+                    <div className="cm-divider">Earlier this week</div>
                     <div className="cm-card cm-stories">
                       {restPosts.map((post) => (
-                        <FeedItem key={post.id} post={post} />
+                        <FeedItem
+                          key={post.id}
+                          post={post}
+                          inBurrow={
+                            scope === "all" && followedSlugs.includes(post.coin.slug)
+                          }
+                        />
                       ))}
                     </div>
                   </>
@@ -565,30 +697,56 @@ export function HomeFeed({
             )}
           </div>
 
-          <div className="cm-more">
-            <button className="cm-btn cm-btn--solid" type="button">
-              <svg
-                aria-hidden="true"
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+          {scope === "mine" && otherToday > 0 ? (
+            <div className="cm-morehint">
+              {otherToday} more {otherToday === 1 ? "story" : "stories"} today from
+              coins you don&apos;t follow.
+              <button
+                type="button"
+                className="cm-linkbtn"
+                onClick={() => handleScopeClick("all")}
               >
-                <path d="M12 5v14M6 13l6 6 6-6" />
-              </svg>
-              Dig deeper · load older news
-            </button>
-          </div>
+                Show news from all coins →
+              </button>
+            </div>
+          ) : null}
+
+          {canLoadMore ? (
+            <div className="cm-more">
+              <button
+                className="cm-btn cm-btn--solid"
+                type="button"
+                disabled={loadingMore}
+                onClick={() => {
+                  setLoadingMore(true);
+                  void loadFeed(feedPosts.length, true).finally(() => {
+                    setLoadingMore(false);
+                  });
+                }}
+              >
+                <svg
+                  aria-hidden="true"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M12 5v14M6 13l6 6 6-6" />
+                </svg>
+                {loadingMore ? "Loading older news…" : "Dig deeper · load older news"}
+              </button>
+            </div>
+          ) : null}
         </section>
 
         <aside className="cm-rail">
-          <section className="cm-card" aria-label="Surfacing now">
+          <section className="cm-card cm-card--list" aria-label="Surfacing now">
             <div className="cm-card__head">
-              Surfacing now<span>auto-updating</span>
+              Surfacing now<span>all coins · live</span>
             </div>
             {initialPosts.slice(0, 3).map((post) => (
               <Link key={post.id} href={`/post/${post.id}`} className="cm-railitem">
@@ -631,7 +789,7 @@ export function HomeFeed({
   );
 }
 
-function FeaturedPost({ post }: { post: Post }) {
+function FeaturedPost({ post, inBurrow }: { post: Post; inBurrow: boolean }) {
   return (
     <Link className="cm-topdig" href={`/post/${post.id}`}>
       <div className="cm-topdig__meta">
@@ -641,6 +799,7 @@ function FeaturedPost({ post }: { post: Post }) {
           <span className="cm-chip cm-chip--md">
             {sourceLabels[post.sourceType] || post.sourceType}
           </span>
+          {inBurrow ? <span className="cm-following">In your burrow</span> : null}
         </div>
         <span className="cm-mono">{formatStoryDate(post.publishedAt)}</span>
       </div>
@@ -650,16 +809,17 @@ function FeaturedPost({ post }: { post: Post }) {
   );
 }
 
-function FeedItem({ post }: { post: Post }) {
+function FeedItem({ post, inBurrow }: { post: Post; inBurrow: boolean }) {
   return (
     <Link className="cm-story" href={`/post/${post.id}`}>
-      <CoinLogo slug={post.coin.slug} ticker={post.coin.ticker} size="lg" />
+      <CoinLogo slug={post.coin.slug} ticker={post.coin.ticker} size="md" />
       <span className="cm-story__body">
         <span className="cm-story__meta">
           <span className="cm-story__coin">{post.coin.name}</span>
           <span className="cm-chip">
             {sourceLabels[post.sourceType] || post.sourceType}
           </span>
+          {inBurrow ? <span className="cm-following">In your burrow</span> : null}
         </span>
         <span className="cm-story__title">{post.title}</span>
       </span>

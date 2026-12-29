@@ -284,11 +284,11 @@ function SignedOutView({ methods, lockstep }: { methods: Method[]; lockstep?: Me
           {method.coins.length === 0 ? (
             <div className="cm-empty">Visible coins will appear here once the method is loaded.</div>
           ) : (
-            <div className="cm-coins">
+            <div className="cm-coin-grid">
               {method.coins.map((coin) => {
                 const statusLabel = coinStatusLabel(coin.status);
                 return (
-                  <Link key={coin.slug} href={`/coin/${coin.slug}`} className="cm-coin">
+                  <Link key={coin.slug} href={`/coin/${coin.slug}`} className="cm-coin-tile">
                     <span className="cm-coin__top">
                       <span className="cm-coin__id">
                         <CoinLogo
