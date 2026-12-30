@@ -1,14 +1,24 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it } from "node:test";
-import { LOCKSTEP_FLOW_ID } from "./constants";
+import { parseSafeMarkdown } from "../safe-markdown";
 import {
   LOCKSTEP_FALLBACK_STEPS,
+  METHOD_ABOUT_CACHE_KEY,
+  METHOD_ABOUT_CACHE_TAG,
+  METHOD_ABOUT_NEGATIVE_CACHE_SECONDS,
+  METHOD_ABOUT_REVALIDATE_SECONDS,
   fallbackMethodAbout,
   loadMethodAbouts,
   parseFlowAbout,
 } from "./about";
+import {
+  createMemoryAboutStore,
+  loadMethodAboutsWithCache,
+} from "./about-cache";
+import { LOCKSTEP_FLOW_ID } from "./constants";
 import { METHOD_CATALOGUE } from "./methods";
-import { parseSafeMarkdown } from "../safe-markdown";
 
 const API_KEY = "mach-test-api-key";
 const ACCESS_TOKEN = "mach-test-access-token";
@@ -117,6 +127,72 @@ describe("method about fetch and fallback", () => {
       assert.equal(seen.has(method.flowId), true);
       assert.equal(abouts[method.id]?.live, false);
     }
+  });
+
+  it("does not cache fallbacks and does cache live abouts", async () => {
+    const store = createMemoryAboutStore();
+    const negativeUntil = new Map<string, number>();
+    let fetches = 0;
+    let live = false;
+    const now = { value: 1_000 };
+
+    async function load() {
+      return loadMethodAboutsWithCache({
+        now: () => now.value,
+        store,
+        negativeUntil,
+        fetchLive: async (method) => {
+          fetches += 1;
+          if (!live) return null;
+          return {
+            summary: `${method.name} live summary`,
+            steps: [
+              { title: "One", text: "First live step." },
+              { title: "Two", text: "Second live step." },
+            ],
+            details: "Live details",
+            limits: ["Live limit"],
+            live: true,
+          };
+        },
+      });
+    }
+
+    const first = await load();
+    assert.equal(first.lockstep.live, false);
+    assert.equal(Object.keys(store.snapshot()).length, 0);
+    const fetchesAfterFallback = fetches;
+
+    now.value += 1_000;
+    const duringNegativeCache = await load();
+    assert.equal(duringNegativeCache.lockstep.live, false);
+    assert.equal(fetches, fetchesAfterFallback);
+
+    now.value += METHOD_ABOUT_NEGATIVE_CACHE_SECONDS * 1000;
+    live = true;
+    const second = await load();
+    assert.equal(second.lockstep.live, true);
+    assert.equal(second.lockstep.summary, "Lockstep live summary");
+    assert.equal(store.snapshot().lockstep?.live, true);
+    const fetchesAfterLive = fetches;
+
+    live = false;
+    const third = await load();
+    assert.equal(third.lockstep.live, true);
+    assert.equal(third.lockstep.summary, "Lockstep live summary");
+    assert.equal(fetches, fetchesAfterLive);
+  });
+
+  it("uses a five-minute live cache key and tag", () => {
+    assert.equal(METHOD_ABOUT_REVALIDATE_SECONDS, 300);
+    assert.equal(METHOD_ABOUT_NEGATIVE_CACHE_SECONDS, 60);
+    assert.equal(METHOD_ABOUT_CACHE_KEY, "method-abouts-v2");
+    assert.equal(METHOD_ABOUT_CACHE_TAG, "method-abouts");
+    const source = readFileSync(join(process.cwd(), "src/lib/mach/about-cache.ts"), "utf8");
+    assert.match(source, /METHOD_ABOUT_CACHE_KEY/);
+    assert.match(source, /METHOD_ABOUT_CACHE_TAG/);
+    assert.match(source, /METHOD_ABOUT_REVALIDATE_SECONDS/);
+    assert.doesNotMatch(source, /method-abouts-v1/);
   });
 
   it("strips raw HTML and images from details markdown", () => {
