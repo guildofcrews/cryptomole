@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/lib/mach/verify.test.ts src/app/api/webhooks/mach/route.test.ts src/lib/mach/setup.test.ts src/app/api/cron/reconcile/route.test.ts src/app/api/track/route.test.ts src/lib/revalidate-public.test.ts src/lib/public-cache.test.ts src/lib/auth/session.test.ts src/lib/auth/header.test.ts src/app/api/auth/google/route.test.ts src/lib/trading/format.test.ts src/lib/trading/attribution.test.ts src/lib/trading/service.test.ts",
+    "test": "tsx --test src/lib/mach/verify.test.ts src/app/api/webhooks/mach/route.test.ts src/lib/mach/setup.test.ts src/lib/mach/about.test.ts src/app/api/cron/reconcile/route.test.ts src/app/api/track/route.test.ts src/lib/revalidate-public.test.ts src/lib/public-cache.test.ts src/lib/auth/session.test.ts src/lib/auth/header.test.ts src/app/api/auth/google/route.test.ts src/lib/trading/format.test.ts src/lib/trading/attribution.test.ts src/lib/trading/service.test.ts",
     "mach:setup": "npx tsx scripts/setup-mach.ts --subscribe",
     "mach:test-webhooks": "npx tsx scripts/setup-mach.ts --test-webhooks",
     "db:setup": "npx tsx scripts/setup-db.ts",
