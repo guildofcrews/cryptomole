@@ -52,6 +52,7 @@ describe("mock trading migration and strategy service", () => {
     await applyMigration("0002_mach_receiver.sql");
     await applyMigration("0003_mock_trading_users.sql");
     await applyMigration("0003_mock_trading_users.sql");
+    await applyMigration("0004_ta_methods.sql");
     db = drizzle(client, { schema });
   });
 

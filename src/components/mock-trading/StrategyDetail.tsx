@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import {
   coinStatusLabel,
+  formatEntryReasons,
   formatExitReason,
   formatFeeRate,
+  formatTradeSide,
   formatHoldMinutes,
   formatPctPnl,
   formatUsdPnl,
@@ -48,6 +50,7 @@ type Trade = {
   net: number | null;
   feeRate: number | null;
   holdMinutes: number | null;
+  reasons: string[] | null;
 };
 
 type MethodCoin = { slug: string; name: string | null };
@@ -308,8 +311,8 @@ export function StrategyDetail({ id }: { id: string }) {
       </section>
 
       <p className="cm-note">
-        {formatFeeRate(feeRate)}. Simulated results, not financial advice. Totals use a pretend $1,000
-        per trade.
+        {formatFeeRate(feeRate)}. Simulated results, not financial advice. These are standard rules,
+        not tuned for profit. Totals use a pretend $1,000 per trade. Shorts are mock shorts.
       </p>
     </div>
   );
@@ -341,10 +344,11 @@ function TradeTable({ trades, closed }: { trades: Trade[]; closed: boolean }) {
             <th>Coin</th>
             <th>Side</th>
             <th>Entry</th>
+            <th>Why entered</th>
             {closed && <th>Exit</th>}
             <th>Hold</th>
             {closed && <th>P&amp;L</th>}
-            {closed && <th>Why</th>}
+            {closed && <th>Why closed</th>}
           </tr>
         </thead>
         <tbody>
@@ -353,11 +357,12 @@ function TradeTable({ trades, closed }: { trades: Trade[]; closed: boolean }) {
               <td>
                 <Link href={`/coin/${trade.slug}`}>{trade.slug}</Link>
               </td>
-              <td style={{ textTransform: "capitalize" }}>{trade.side}</td>
+              <td>{formatTradeSide(trade.side)}</td>
               <td className="cm-sub">
                 <LocalTime iso={trade.entryTime} />
                 {trade.entryPrice !== null ? ` · ${trade.entryPrice}` : ""}
               </td>
+              <td className="cm-sub">{formatEntryReasons(trade.reasons)}</td>
               {closed && (
                 <td className="cm-sub">
                   <LocalTime iso={trade.exitTime} />

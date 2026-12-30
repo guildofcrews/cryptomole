@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  formatEntryReasons,
   formatExitReason,
   formatFeeRate,
+  formatTradeSide,
+  plainEntryReason,
   formatPctPnl,
   formatUsdPnl,
   pnlTone,
@@ -27,5 +30,18 @@ describe("$1,000-per-trade P&L formatting", () => {
     assert.equal(formatExitReason("time"), "end of day");
     assert.equal(formatExitReason("rule"), "rule");
     assert.equal(formatExitReason("halt"), "trading halted");
+  });
+
+  it("labels shorts as mock shorts and rewrites simple entry reasons", () => {
+    assert.equal(formatTradeSide("short"), "Mock short");
+    assert.equal(formatTradeSide("long"), "Long");
+    assert.equal(
+      plainEntryReason("RSI(14) turned up through 30: 28.1 to 31.4 on the 1h close"),
+      "RSI turned up through 30 (28.1 to 31.4) on the 1-hour close",
+    );
+    assert.equal(
+      formatEntryReasons(["a close above the 20-hour high on 2x average volume"]),
+      "a close above the 20-hour high on 2x average volume",
+    );
   });
 });

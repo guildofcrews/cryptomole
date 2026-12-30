@@ -10,6 +10,7 @@ import {
   type Trade,
 } from "@/db/schema";
 import { toNumber } from "./format";
+import { catalogueSortIndex } from "@/lib/mach/methods";
 import type { TradingDatabase } from "./db";
 import type { GoogleProfile } from "@/lib/auth/oauth";
 
@@ -44,6 +45,7 @@ export type TradeView = {
   result: string | null;
   feeRate: number | null;
   holdMinutes: number | null;
+  reasons: string[] | null;
 };
 
 export type StrategyTotals = {
@@ -98,6 +100,7 @@ export function serializeTrade(row: Trade): TradeView {
     result: row.result,
     feeRate: toNumber(row.feeRate),
     holdMinutes: toNumber(row.holdMinutes),
+    reasons: Array.isArray(row.reasons) ? row.reasons : null,
   };
 }
 
@@ -187,8 +190,9 @@ export async function listVisibleMethods(db: TradingDatabase): Promise<MethodVie
   const methodRows = await db
     .select()
     .from(methods)
-    .where(eq(methods.visible, true))
-    .orderBy(asc(methods.name));
+    .where(eq(methods.visible, true));
+
+  methodRows.sort((a, b) => catalogueSortIndex(a.id) - catalogueSortIndex(b.id));
 
   if (methodRows.length === 0) return [];
 
@@ -246,6 +250,8 @@ export async function coinMethodResults(db: TradingDatabase, slug: string) {
     .from(methodCoins)
     .innerJoin(methods, eq(methods.id, methodCoins.methodId))
     .where(and(eq(methodCoins.slug, slug), eq(methods.visible, true), eq(methodCoins.visible, true)));
+
+  mappings.sort((a, b) => catalogueSortIndex(a.methodId) - catalogueSortIndex(b.methodId));
 
   const results = [];
   for (const mapping of mappings) {

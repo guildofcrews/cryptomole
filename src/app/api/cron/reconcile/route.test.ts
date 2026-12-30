@@ -175,6 +175,8 @@ before(async () => {
   client = new PGlite();
   const sqlText = readFileSync(join(process.cwd(), "drizzle", "0002_mach_receiver.sql"), "utf8");
   for (const statement of splitSqlStatements(sqlText)) await client.exec(statement);
+  const v2Sql = readFileSync(join(process.cwd(), "drizzle", "0004_ta_methods.sql"), "utf8");
+  for (const statement of splitSqlStatements(v2Sql)) await client.exec(statement);
   db = drizzle(client, { schema });
 });
 

@@ -172,6 +172,60 @@ async function setupDatabase() {
     }
     console.log("✅ Mock trading user tables ready\n");
 
+    console.log("📋 Applying TA methods migration...");
+    const taMigrationSql = readFileSync(
+      join(process.cwd(), "drizzle", "0004_ta_methods.sql"),
+      "utf8",
+    );
+    for (const statement of splitSqlStatements(taMigrationSql)) {
+      await sqlClient.query(statement);
+    }
+    console.log("✅ TA method columns and signal views ready\n");
+
+    console.log("📋 Seeding mock-trading methods and coins...");
+    const { METHOD_CATALOGUE, methodCoinRows } = await import("../src/lib/mach/methods");
+    let seededCoins = 0;
+    let seededVisible = 0;
+    for (const method of METHOD_CATALOGUE) {
+      await sqlClient.query(
+        `INSERT INTO methods (id, mach_flow_id, name, description, subscription_model, visible)
+         VALUES ($1, $2, $3, $4, $5, true)
+         ON CONFLICT (id) DO UPDATE SET
+           mach_flow_id = EXCLUDED.mach_flow_id,
+           name = EXCLUDED.name,
+           description = EXCLUDED.description,
+           subscription_model = EXCLUDED.subscription_model,
+           visible = true`,
+        [method.id, method.flowId, method.name, method.description, method.subscriptionModel],
+      );
+      for (const coin of methodCoinRows(method.id)) {
+        await sqlClient.query(
+          `INSERT INTO method_coins (method_id, slug, symbol, venue, group_no, visible, liquidity)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (method_id, slug) DO UPDATE SET
+             symbol = EXCLUDED.symbol,
+             venue = EXCLUDED.venue,
+             group_no = EXCLUDED.group_no,
+             visible = EXCLUDED.visible,
+             liquidity = EXCLUDED.liquidity`,
+          [
+            coin.methodId,
+            coin.slug,
+            coin.symbol,
+            coin.venue,
+            coin.groupNo,
+            coin.visible,
+            coin.liquidity,
+          ],
+        );
+        seededCoins += 1;
+        if (coin.visible) seededVisible += 1;
+      }
+    }
+    console.log(
+      `✅ Seeded ${METHOD_CATALOGUE.length} methods and ${seededCoins} coin rows (${seededVisible} visible)\n`,
+    );
+
     console.log("✅ Schema ready\n");
   } catch (error) {
     console.error("❌ Schema creation failed:", error);

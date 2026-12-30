@@ -11,6 +11,7 @@ import { splitSqlStatements } from "../../../../db/sql-statements";
 import * as schema from "../../../../db/schema";
 import {
   methodCoins,
+  methodSignals,
   methodSubscriptions,
   methods,
   trades,
@@ -198,12 +199,15 @@ before(async () => {
   assert.ok(statements.length >= 6);
   for (const statement of statements) await client.exec(statement);
   for (const statement of statements) await client.exec(statement);
+  const v2Sql = readFileSync(join(process.cwd(), "drizzle", "0004_ta_methods.sql"), "utf8");
+  for (const statement of splitSqlStatements(v2Sql)) await client.exec(statement);
+  for (const statement of splitSqlStatements(v2Sql)) await client.exec(statement);
   db = drizzle(client, { schema });
 });
 
 beforeEach(async () => {
   await client.exec(
-    "TRUNCATE trades, webhook_events, method_coins, method_subscriptions, methods CASCADE",
+    "TRUNCATE method_signals, trades, webhook_events, method_coins, method_subscriptions, methods CASCADE",
   );
   await db.insert(methods).values({
     id: "lockstep",
@@ -584,14 +588,345 @@ describe("POST /api/webhooks/mach", () => {
       event("signal.raised", { signalId: "sig_1" }, { id: "evt_unknown_type" }),
     );
     const version = await send(
-      event("trade.closed", closedData(), { id: "evt_version", standardversion: 2 }),
+      event("trade.closed", closedData(), { id: "evt_version", standardversion: 3 }),
     );
     assert.equal(unknown.response.status, 200);
     assert.equal(version.response.status, 200);
     assert.equal((await tradeRows()).length, 0);
     assert.equal((await eventRows()).map((row) => row.id).sort().join(","), "evt_unknown_type,evt_version");
   });
+
+  it("applies trade.opened and trade.closed at standardversion 2, including null TA fields", async () => {
+    const opened = await send(
+      event(
+        "trade.opened",
+        openedData({
+          model: "ema-trend",
+          reasons: ["EMA 20 crossed above EMA 50 on the 1h close"],
+          signalPrice: 55.4,
+          stopPrice: null,
+          targetPrice: null,
+          stake: 1000,
+          filled: 1000,
+        }),
+        { id: "evt_v2_open", standardversion: 2 },
+      ),
+    );
+    assert.equal(opened.response.status, 200);
+    let [row] = await tradeRows();
+    assert.equal(row.status, "open");
+    assert.equal(row.model, "ema-trend");
+    assert.deepEqual(row.reasons, ["EMA 20 crossed above EMA 50 on the 1h close"]);
+    assert.equal(num(row.signalPrice), 55.4);
+    assert.equal(row.stopPrice, null);
+    assert.equal(row.targetPrice, null);
+    assert.equal(num(row.stake), 1000);
+    assert.equal(num(row.filled), 1000);
+
+    const closed = await send(
+      event(
+        "trade.closed",
+        closedData({
+          model: "ema-trend",
+          reasons: ["EMA 20 crossed above EMA 50 on the 1h close"],
+          signalPrice: 55.4,
+          stopPrice: null,
+          targetPrice: null,
+          stake: 1000,
+          filled: 1000,
+          gross: 0.0025,
+          bestPrice: 55.7,
+          worstPrice: 55.3,
+          exitNotes: ["Opposite EMA cross"],
+        }),
+        { id: "evt_v2_close", standardversion: 2 },
+      ),
+    );
+    assert.equal(closed.response.status, 200);
+    [row] = await tradeRows();
+    assert.equal(row.status, "closed");
+    assert.equal(row.methodId, "lockstep");
+    assert.equal(num(row.gross), 0.0025);
+    assert.equal(num(row.bestPrice), 55.7);
+    assert.equal(num(row.worstPrice), 55.3);
+    assert.deepEqual(row.extra.exitNotes, ["Opposite EMA cross"]);
+    assert.equal(row.stopPrice, null);
+    assert.equal(row.targetPrice, null);
+  });
+
+  it("stores a closed v2 trade when optional fields are missing or null", async () => {
+    const { response } = await send(
+      event(
+        "trade.closed",
+        closedData({
+          model: null,
+          reasons: null,
+          signalPrice: null,
+          stopPrice: null,
+          targetPrice: null,
+          stake: null,
+          filled: null,
+          gross: null,
+          bestPrice: null,
+          worstPrice: null,
+          exitNotes: null,
+        }),
+        { id: "evt_v2_nulls", standardversion: 2 },
+      ),
+    );
+    assert.equal(response.status, 200);
+    const [row] = await tradeRows();
+    assert.equal(row.status, "closed");
+    assert.equal(row.model, null);
+    assert.equal(row.reasons, null);
+    assert.equal(row.signalPrice, null);
+    assert.equal(row.stopPrice, null);
+    assert.equal(row.targetPrice, null);
+    assert.equal(row.gross, null);
+    assert.equal(row.extra.exitNotes, null);
+  });
+
+  it("keeps the newest signal.changed view and ignores an earlier at", async () => {
+    const later = await send(
+      event(
+        "signal.changed",
+        {
+          direction: "bullish",
+          family: "momentum",
+          timeframe: "1h",
+          reasons: ["RSI turned up"],
+          price: 55.5,
+          at: "2026-12-15T06:00:00Z",
+        },
+        {
+          id: "evt_sig_later",
+          standardversion: 1,
+          subject: "binance:SOLUSDT",
+        },
+      ),
+    );
+    const earlier = await send(
+      event(
+        "signal.changed",
+        {
+          direction: "bearish",
+          family: "momentum",
+          timeframe: "1h",
+          reasons: ["RSI turned down"],
+          price: 54.1,
+          at: "2026-12-15T05:00:00Z",
+        },
+        {
+          id: "evt_sig_earlier",
+          standardversion: 1,
+          subject: "binance:SOLUSDT",
+        },
+      ),
+    );
+    assert.equal(later.response.status, 200);
+    assert.equal(earlier.response.status, 200);
+
+    const rows = await db.select().from(methodSignals);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].methodId, "lockstep");
+    assert.equal(rows[0].slug, "solana");
+    assert.equal(rows[0].direction, "bullish");
+    assert.equal(rows[0].family, "momentum");
+    assert.equal(num(rows[0].price), 55.5);
+    assert.equal(rows[0].at.toISOString(), "2026-12-15T06:00:00.000Z");
+  });
+
+  it("logs a dry-run mapping for test events that matches the real write", async () => {
+    const v2Closed = closedData({
+      model: "ema-trend",
+      reasons: ["EMA 20 crossed above EMA 50 on the 1h close"],
+      signalPrice: 55.4,
+      stopPrice: null,
+      targetPrice: null,
+      stake: 1000,
+      filled: 1000,
+      gross: 0.0025,
+      bestPrice: 55.7,
+      worstPrice: 55.3,
+      exitNotes: ["Opposite EMA cross"],
+    });
+    const signal = {
+      direction: "bullish",
+      family: "trend",
+      timeframe: "1h",
+      reasons: ["EMA cross"],
+      price: 55.5,
+      at: "2026-12-15T06:00:00Z",
+    };
+
+    const openedLog = await captureDryRun(
+      event("trade.opened", openedData({ model: "rsi", reasons: null, stopPrice: null }), {
+        id: "evt_dry_open",
+        test: true,
+        standardversion: 2,
+      }),
+    );
+    assert.equal((await tradeRows()).length, 0);
+    assert.equal((await eventRows()).length, 0);
+    assert.equal(
+      (await send(event("trade.opened", openedData({ model: "rsi", reasons: null, stopPrice: null }), {
+        id: "evt_real_open",
+        standardversion: 2,
+      }))).response.status,
+      200,
+    );
+    assert.deepEqual(openedLog.record, tradeRecordFromRow((await tradeRows())[0]));
+    assert.equal(openedLog.method, "lockstep");
+    assert.equal(openedLog.group, "lockstep/group-1");
+    assert.equal(openedLog.type, "trade.opened");
+    assert.equal(openedLog.standardversion, 2);
+
+    await client.exec("TRUNCATE trades, webhook_events CASCADE");
+
+    const closedLog = await captureDryRun(
+      event("trade.closed", v2Closed, { id: "evt_dry_close", test: true, standardversion: 2 }),
+    );
+    assert.equal((await tradeRows()).length, 0);
+    assert.equal(
+      (await send(event("trade.closed", v2Closed, { id: "evt_real_close", standardversion: 2 })))
+        .response.status,
+      200,
+    );
+    assert.deepEqual(closedLog.record, tradeRecordFromRow((await tradeRows())[0]));
+    assert.equal(closedLog.record?.stop_price, null);
+    assert.equal(closedLog.record?.target_price, null);
+    assert.deepEqual((closedLog.record?.extra as { exitNotes?: unknown }).exitNotes, [
+      "Opposite EMA cross",
+    ]);
+
+    const v1Log = await captureDryRun(
+      event("trade.closed", closedData(), { id: "evt_dry_v1", test: true, standardversion: 1 }),
+    );
+    assert.equal(v1Log.standardversion, 1);
+    assert.equal(v1Log.record?.status, "closed");
+    assert.equal(v1Log.record?.model, null);
+
+    const signalLog = await captureDryRun(
+      event("signal.changed", signal, {
+        id: "evt_dry_signal",
+        test: true,
+        standardversion: 1,
+        subject: "binance:SOLUSDT",
+      }),
+    );
+    assert.equal((await db.select().from(methodSignals)).length, 0);
+    assert.equal(
+      (
+        await send(
+          event("signal.changed", signal, {
+            id: "evt_real_signal",
+            standardversion: 1,
+            subject: "binance:SOLUSDT",
+          }),
+        )
+      ).response.status,
+      200,
+    );
+    const [stored] = await db.select().from(methodSignals);
+    assert.deepEqual(signalLog.record, {
+      method_id: stored.methodId,
+      slug: stored.slug,
+      symbol: stored.symbol,
+      direction: stored.direction,
+      family: stored.family,
+      timeframe: stored.timeframe,
+      reasons: stored.reasons,
+      price: stored.price,
+      at: stored.at.toISOString(),
+    });
+    assert.equal(JSON.stringify(signalLog).includes(SECRET), false);
+  });
+
+  it("logs null method and group on a test event when no subscription resolves", async () => {
+    const log = await captureDryRun(
+      event("trade.closed", closedData({ model: "rsi" }), {
+        id: "evt_dry_unresolved",
+        test: true,
+        standardversion: 2,
+        externalref: "rsi/group-1",
+      }),
+    );
+    assert.equal(log.method, null);
+    assert.equal(log.group, null);
+    assert.equal(log.record?.model, "rsi");
+    assert.equal(log.record?.mach_subscription_id, null);
+    assert.equal((await tradeRows()).length, 0);
+    assert.equal((await eventRows()).length, 0);
+  });
 });
+
+type DryRunLog = {
+  type: string;
+  standardversion: number | null;
+  method: string | null;
+  group: string | null;
+  record: Record<string, unknown> | null;
+};
+
+async function captureDryRun(body: unknown): Promise<DryRunLog> {
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (...args: unknown[]) => {
+    lines.push(args.map(String).join(" "));
+  };
+  try {
+    const { response } = await send(body);
+    assert.equal(response.status, 200);
+  } finally {
+    console.log = original;
+  }
+  const line = lines.find((entry) => entry.startsWith("[mach-dry-run] "));
+  assert.ok(line, "expected a [mach-dry-run] log line");
+  return JSON.parse(line.slice("[mach-dry-run] ".length)) as DryRunLog;
+}
+
+function tradeRecordFromRow(row: typeof trades.$inferSelect): Record<string, unknown> {
+  const record: Record<string, unknown> = {
+    mach_subscription_id: row.machSubscriptionId,
+    trade_id: row.tradeId,
+    method_id: row.methodId,
+    slug: row.slug,
+    symbol: row.symbol,
+    venue: row.venue,
+    base_asset: row.baseAsset,
+    quote_asset: row.quoteAsset,
+    side: row.side,
+    status: row.status,
+    entry_time: row.entryTime.toISOString(),
+    entry_price: row.entryPrice,
+    fill_quality: row.fillQuality,
+    revision: row.revision,
+    model: row.model,
+    reasons: row.reasons,
+    signal_price: row.signalPrice,
+    stop_price: row.stopPrice,
+    target_price: row.targetPrice,
+    stake: row.stake,
+    filled: row.filled,
+    gross: row.gross,
+    best_price: row.bestPrice,
+    worst_price: row.worstPrice,
+    extra: row.extra,
+    source: row.source,
+  };
+  if (row.status === "closed") {
+    record.exit_time = row.exitTime?.toISOString() ?? null;
+    record.exit_price = row.exitPrice;
+    record.exit_reason = row.exitReason;
+    record.net = row.net;
+    record.booked_net = row.bookedNet;
+    record.result = row.result;
+    record.fee_rate = row.feeRate;
+    record.hold_minutes = row.holdMinutes;
+    record.void_reason = row.voidReason;
+  }
+  return record;
+}
 
 function databaseThatRejectsTrades(real: PgliteDatabase<typeof schema>): MachDatabase {
   return {
