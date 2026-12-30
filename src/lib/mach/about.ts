@@ -6,7 +6,10 @@ import {
   type MethodAboutStep,
 } from "./about-view";
 
-export const METHOD_ABOUT_REVALIDATE_SECONDS = 3600;
+export const METHOD_ABOUT_REVALIDATE_SECONDS = 300;
+export const METHOD_ABOUT_NEGATIVE_CACHE_SECONDS = 60;
+export const METHOD_ABOUT_CACHE_KEY = "method-abouts-v2";
+export const METHOD_ABOUT_CACHE_TAG = "method-abouts";
 
 export type { MethodAbout, MethodAboutStep };
 export { LOCKSTEP_FALLBACK_STEPS };

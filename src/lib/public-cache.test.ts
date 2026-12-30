@@ -75,5 +75,13 @@ describe("public page caching", () => {
     assert.match(readSrc("src/app/api/market/route.ts"), /force-dynamic/);
     assert.match(readSrc("src/app/api/posts/route.ts"), /validateApiKey/);
     assert.match(readSrc("src/app/api/webhooks/mach/route.ts"), /handleMachWebhook/);
+    assert.match(readSrc("src/app/api/admin/revalidate-abouts/route.ts"), /force-dynamic/);
+  });
+
+  it("keeps method abouts on a five-minute cache that matches coin ISR", () => {
+    assert.match(readSrc("src/lib/mach/about.ts"), /METHOD_ABOUT_REVALIDATE_SECONDS = 300/);
+    assert.match(readSrc("src/app/coin/[slug]/page.tsx"), /export const revalidate = 300/);
+    assert.match(readSrc("src/app/mock-trading/page.tsx"), /force-dynamic/);
+    assert.match(readSrc("src/components/mock-trading/CoinMethodPanel.tsx"), /loadCachedMethodAbouts/);
   });
 });
