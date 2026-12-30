@@ -18,6 +18,8 @@ import {
 import { AUTH_CHANGED_EVENT } from "@/lib/auth/header";
 import { CoinLogo } from "@/components/CoinLogo";
 import { LocalTime } from "./LocalTime";
+import { MethodAboutExtras } from "./MethodAboutExtras";
+import { methodSummary, type MethodAbout } from "@/lib/mach/about-view";
 
 type Strategy = {
   id: string;
@@ -54,6 +56,12 @@ type Trade = {
 };
 
 type MethodCoin = { slug: string; name: string | null };
+type Method = {
+  id: string;
+  description: string | null;
+  about?: MethodAbout;
+  coins: MethodCoin[];
+};
 
 function pnlClass(net: number | null | undefined): string {
   const tone = pnlTone(net);
@@ -68,6 +76,7 @@ export function StrategyDetail({ id }: { id: string }) {
   const [openTrades, setOpenTrades] = useState<Trade[]>([]);
   const [closedTrades, setClosedTrades] = useState<Trade[]>([]);
   const [availableCoins, setAvailableCoins] = useState<MethodCoin[]>([]);
+  const [method, setMethod] = useState<Method | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
@@ -107,11 +116,10 @@ export function StrategyDetail({ id }: { id: string }) {
       setClosedTrades(json.trades ?? []);
     }
     if (methodsRes.ok) {
-      const json = (await methodsRes.json()) as {
-        methods: { id: string; coins: MethodCoin[] }[];
-      };
-      const method = json.methods.find((item) => item.id === strategyJson.strategy.methodId);
-      setAvailableCoins(method?.coins ?? []);
+      const json = (await methodsRes.json()) as { methods: Method[] };
+      const nextMethod = json.methods.find((item) => item.id === strategyJson.strategy.methodId) ?? null;
+      setMethod(nextMethod);
+      setAvailableCoins(nextMethod?.coins ?? []);
     }
   }, [id, router]);
 
@@ -206,6 +214,11 @@ export function StrategyDetail({ id }: { id: string }) {
           <p className="cm-lede" style={{ textTransform: "capitalize" }}>
             {strategy.status}
           </p>
+          {method?.about?.live ? (
+            <p className="cm-sub" style={{ marginTop: 8 }}>
+              {methodSummary(method.about, method.description)}
+            </p>
+          ) : null}
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           {strategy.status === "active" && (
@@ -227,6 +240,8 @@ export function StrategyDetail({ id }: { id: string }) {
       </header>
 
       {error && <div className="cm-banner cm-banner--error">{error}</div>}
+
+      <MethodAboutExtras about={method?.about} />
 
       {editing && strategy.status === "active" && (
         <div className="cm-card">

@@ -2,6 +2,10 @@ import Link from "next/link";
 import { LocalTime } from "./LocalTime";
 import { tryGetTradingDb } from "@/lib/trading/db";
 import { coinMethodResults } from "@/lib/trading/queries";
+import { fallbackMethodAbout, fallbackMethodAbouts } from "@/lib/mach/about";
+import { loadCachedMethodAbouts } from "@/lib/mach/about-cache";
+import { methodSummary } from "@/lib/mach/about-view";
+import { MethodAboutExtras } from "./MethodAboutExtras";
 import {
   coinStatusLabel,
   formatEntryReasons,
@@ -19,8 +23,20 @@ export async function CoinMethodPanel({ slug }: { slug: string }) {
   if (!db) return null;
 
   let methods: Awaited<ReturnType<typeof coinMethodResults>> = [];
+  let abouts: Awaited<ReturnType<typeof loadCachedMethodAbouts>> = fallbackMethodAbouts();
   try {
-    methods = await coinMethodResults(db, slug);
+    const [loadedMethods, loadedAbouts] = await Promise.all([
+      coinMethodResults(db, slug),
+      loadCachedMethodAbouts().catch((error) => {
+        console.error(
+          "[coin-panel] failed to load method about",
+          error instanceof Error ? error.message : error,
+        );
+        return fallbackMethodAbouts();
+      }),
+    ]);
+    methods = loadedMethods;
+    abouts = loadedAbouts;
   } catch (error) {
     console.error("[coin-panel] failed to load mock trading", error instanceof Error ? error.message : error);
     return null;
@@ -33,6 +49,8 @@ export async function CoinMethodPanel({ slug }: { slug: string }) {
       {methods.map((method) => {
         const statusLabel = coinStatusLabel(method.status);
         const feeRate = method.recentTrades.find((trade) => trade.feeRate !== null)?.feeRate ?? 0.001;
+        const about = abouts[method.id] ?? fallbackMethodAbout(method.id);
+        const summary = about.live ? methodSummary(about, method.description) : method.description;
         return (
           <div key={method.id} className="card p-5 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
@@ -41,8 +59,13 @@ export async function CoinMethodPanel({ slug }: { slug: string }) {
                   {method.name} mock trading
                 </p>
                 <h2 className="text-lg font-semibold text-white">Simulated results on this coin</h2>
-                {method.description ? (
-                  <p className="text-sm text-ui-muted mt-1">{method.description}</p>
+                {summary ? (
+                  <p className="text-sm text-ui-muted mt-1">{summary}</p>
+                ) : null}
+                {about.live && about.limits.length > 0 ? (
+                  <div className="mt-3">
+                    <MethodAboutExtras about={{ ...about, details: null }} />
+                  </div>
                 ) : null}
               </div>
               {statusLabel && (

@@ -11,6 +11,12 @@ import {
 import { AUTH_CHANGED_EVENT, googleSignInHref } from "@/lib/auth/header";
 import { CoinLogo } from "@/components/CoinLogo";
 import { LocalTime } from "./LocalTime";
+import { MethodAboutExtras } from "./MethodAboutExtras";
+import {
+  methodSteps,
+  methodSummary,
+  type MethodAbout,
+} from "@/lib/mach/about-view";
 
 type User = {
   id: string;
@@ -32,6 +38,7 @@ type Method = {
   id: string;
   name: string;
   description: string | null;
+  about?: MethodAbout;
   coins: MethodCoin[];
 };
 
@@ -72,6 +79,7 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
   const [error, setError] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
   const [tab, setTab] = useState<"running" | "stopped">("running");
+  const [stepMethodId, setStepMethodId] = useState("lockstep");
 
   async function load() {
     const methodsRes = await fetch("/api/methods");
@@ -139,6 +147,12 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
 
   const active = strategies.filter((strategy) => strategy.status === "active");
   const stopped = strategies.filter((strategy) => strategy.status === "stopped");
+  const liveAbouts = methods.some((method) => method.about?.live);
+  const stepMethod =
+    methods.find((method) => method.id === stepMethodId) ??
+    methods.find((method) => method.id === "lockstep") ??
+    methods[0];
+  const steps = methodSteps(liveAbouts ? stepMethod?.about : undefined);
   async function removeStrategy(id: string) {
     const response = await fetch(`/api/strategies/${id}`, { method: "DELETE" });
     if (!response.ok) {
@@ -200,29 +214,38 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
       ) : null}
       {error && <div className="cm-banner cm-banner--error">{error}</div>}
 
-      <section className="cm-steps" aria-label="How Lockstep works">
-        <div className="cm-step">
-          <span className="cm-step__num">01</span>
-          <div>
-            <div className="cm-step__title">Compare</div>
-            <p>Lockstep compares each coin you pick with a basket of majors.</p>
+      {liveAbouts && methods.length > 1 ? (
+        <label className="cm-about-method">
+          Method
+          <select
+            value={stepMethod?.id ?? "lockstep"}
+            onChange={(event) => setStepMethodId(event.target.value)}
+          >
+            {methods.map((method) => (
+              <option key={method.id} value={method.id}>
+                {method.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+
+      <section
+        className="cm-steps"
+        aria-label={liveAbouts && stepMethod ? `How ${stepMethod.name} works` : "How Lockstep works"}
+      >
+        {steps.map((step, index) => (
+          <div key={`${step.title}-${index}`} className="cm-step">
+            <span className="cm-step__num">{String(index + 1).padStart(2, "0")}</span>
+            <div>
+              <div className="cm-step__title">{step.title}</div>
+              <p>{step.text}</p>
+            </div>
           </div>
-        </div>
-        <div className="cm-step">
-          <span className="cm-step__num">02</span>
-          <div>
-            <div className="cm-step__title">Diverge</div>
-            <p>When the coin and the basket diverge, it opens a mock trade.</p>
-          </div>
-        </div>
-        <div className="cm-step">
-          <span className="cm-step__num">03</span>
-          <div>
-            <div className="cm-step__title">Track</div>
-            <p>Every trade uses a pretend $1,000, after fees of 0.10% per side.</p>
-          </div>
-        </div>
+        ))}
       </section>
+
+      {liveAbouts && stepMethod ? <MethodAboutExtras about={stepMethod.about} /> : null}
 
       {user === undefined ? (
         <div className="cm-card" style={{ textAlign: "center" }}>
@@ -281,7 +304,10 @@ function SignedOutView({ methods }: { methods: Method[] }) {
             </div>
             <span className="cm-sub">{method.coins.length} visible coins</span>
           </div>
-          {method.description ? <p className="cm-sub">{method.description}</p> : null}
+          {methodSummary(method.about, method.description) ? (
+            <p className="cm-sub">{methodSummary(method.about, method.description)}</p>
+          ) : null}
+          <MethodAboutExtras about={method.about} />
           {method.coins.length === 0 ? (
             <div className="cm-empty">Visible coins will appear here once the method is loaded.</div>
           ) : (
@@ -462,6 +488,8 @@ function SignedInView({
 function StrategyCard({ strategy, methods }: { strategy: Strategy; methods: Method[] }) {
   const winRate = formatWinRate(strategy.totals.winRate);
   const lastTradeEmpty = !strategy.totals.lastTradeAt;
+  const method = methods.find((item) => item.id === strategy.methodId);
+  const liveSummary = method?.about?.live ? methodSummary(method.about, method.description) : "";
 
   return (
     <Link href={`/mock-trading/${strategy.id}`} className="cm-strategy">
@@ -506,6 +534,11 @@ function StrategyCard({ strategy, methods }: { strategy: Strategy; methods: Meth
                 );
               })}
             </div>
+            {liveSummary ? (
+              <p className="cm-sub" style={{ marginTop: 8 }}>
+                {liveSummary}
+              </p>
+            ) : null}
           </div>
         </div>
         <div className="cm-strategy__pnl">
@@ -680,7 +713,10 @@ function NewStrategyPanel({
             ))}
           </select>
         </label>
-        {method?.description ? <p className="cm-sub">{method.description}</p> : null}
+        {methodSummary(method?.about, method?.description) ? (
+          <p className="cm-sub">{methodSummary(method?.about, method?.description)}</p>
+        ) : null}
+        <MethodAboutExtras about={method?.about} />
 
         <label>
           Name

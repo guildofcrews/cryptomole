@@ -42,6 +42,14 @@ export class MachClient {
     return readJson(response);
   }
 
+  async getJsonAllowingErrors(
+    path: string,
+    search?: Record<string, string>,
+  ): Promise<{ status: number; body: unknown }> {
+    const response = await this.request("GET", path, { search, allowError: true });
+    return { status: response.status, body: await readJson(response) };
+  }
+
   async postJson(path: string, body: unknown): Promise<{ status: number; body: unknown }> {
     const response = await this.request("POST", path, { body });
     return { status: response.status, body: await readJson(response) };
@@ -50,7 +58,12 @@ export class MachClient {
   async request(
     method: string,
     path: string,
-    opts: { search?: Record<string, string>; body?: unknown; retried?: boolean } = {},
+    opts: {
+      search?: Record<string, string>;
+      body?: unknown;
+      retried?: boolean;
+      allowError?: boolean;
+    } = {},
   ): Promise<Response> {
     const token = await this.accessToken();
     const url = this.url(path, opts.search);
@@ -69,7 +82,7 @@ export class MachClient {
       this.token = null;
       return this.request(method, path, { ...opts, retried: true });
     }
-    if (!response.ok) {
+    if (!response.ok && !opts.allowError) {
       throw new Error(`Mach ${method} ${path} failed with ${response.status}`);
     }
     return response;
