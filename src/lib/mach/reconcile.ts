@@ -1,5 +1,12 @@
 import { and, eq, lt, max } from "drizzle-orm";
-import { methodCoins, methodSubscriptions, methods, trades, webhookEvents } from "@/db/schema";
+import {
+  methodCoins,
+  methodSignals,
+  methodSubscriptions,
+  methods,
+  trades,
+  webhookEvents,
+} from "@/db/schema";
 import { applyMachRecord, type SubscriptionRef } from "./apply";
 import { MachClient, type MachFetch } from "./client";
 import {
@@ -136,6 +143,12 @@ async function lastSeenSince(
       .from(trades)
       .where(eq(trades.machSubscriptionId, subscription.machSubscriptionId));
     if (row?.lastSeen) lastSeen = row.lastSeen;
+  } else if (collection === "views") {
+    const [row] = await db
+      .select({ lastSeen: max(methodSignals.at) })
+      .from(methodSignals)
+      .where(eq(methodSignals.methodId, subscription.methodId));
+    if (row?.lastSeen) lastSeen = row.lastSeen;
   } else if (collection === "coin_status") {
     const groupNo = groupNoFromRef(subscription.externalRef);
     const filters = [eq(methodCoins.methodId, subscription.methodId)];
@@ -198,6 +211,7 @@ async function applyRecord(
 
 function recordType(collection: string, data: Record<string, unknown>): string | null {
   if (collection === "coin_status") return "market.status_changed";
+  if (collection === "views") return "signal.changed";
   if (collection !== "trades") return null;
 
   const status = typeof data.status === "string" ? data.status : null;
@@ -210,7 +224,9 @@ function recordType(collection: string, data: Record<string, unknown>): string |
 
 function recordData(record: Record<string, unknown>): Record<string, unknown> {
   const nested = asRecord(record.data);
-  if (nested && (nested.tradeId || nested.symbol)) return nested;
+  if (nested && (nested.tradeId || nested.symbol || nested.direction || nested.subject || nested.at)) {
+    return nested;
+  }
   return record;
 }
 

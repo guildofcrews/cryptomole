@@ -55,6 +55,42 @@ export function formatFeeRate(feeRate: number | null | undefined): string {
   return `After fees (${formatted}% per side)`;
 }
 
+export function formatTradeSide(side: string | null | undefined): string {
+  if (side === "short") return "Mock short";
+  if (side === "long") return "Long";
+  return side?.trim() ? side : "—";
+}
+
+export function formatEntryReasons(reasons: string[] | null | undefined): string {
+  if (!reasons || reasons.length === 0) return "—";
+  return reasons.map(plainEntryReason).join(" ");
+}
+
+export function plainEntryReason(reason: string): string {
+  const text = reason.trim();
+  if (!text) return reason;
+
+  const rsi = text.match(
+    /^RSI\(14\) turned (up|down) through (30|70):\s*([\d.]+) to ([\d.]+) on the 1h close$/i,
+  );
+  if (rsi) {
+    return `RSI turned ${rsi[1].toLowerCase()} through ${rsi[2]} (${rsi[3]} to ${rsi[4]}) on the 1-hour close`;
+  }
+
+  const ema = text.match(
+    /^EMA 20 crossed (above|below) EMA 50 on the 1h close$/i,
+  );
+  if (ema) {
+    return `The 20-period average crossed ${ema[1].toLowerCase()} the 50-period average on the 1-hour close`;
+  }
+
+  return text
+    .replace(/\b1h\b/g, "1-hour")
+    .replace(/\b15m\b/g, "15-minute")
+    .replace(/\bEMA 20\b/g, "the 20-period average")
+    .replace(/\bEMA 50\b/g, "the 50-period average");
+}
+
 export function formatExitReason(reason: string | null | undefined): string {
   switch (reason) {
     case "target":

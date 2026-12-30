@@ -289,6 +289,16 @@ export const trades = pgTable(
     fillQuality: text("fill_quality"),
     revision: integer("revision").notNull().default(0),
     voidReason: text("void_reason"),
+    model: text("model"),
+    reasons: jsonb("reasons").$type<string[] | null>(),
+    signalPrice: numeric("signal_price"),
+    stopPrice: numeric("stop_price"),
+    targetPrice: numeric("target_price"),
+    stake: numeric("stake"),
+    filled: numeric("filled"),
+    gross: numeric("gross"),
+    bestPrice: numeric("best_price"),
+    worstPrice: numeric("worst_price"),
     extra: jsonb("extra")
       .$type<Record<string, unknown>>()
       .notNull()
@@ -302,6 +312,25 @@ export const trades = pgTable(
 
 // Dedup ledger for inbound CloudEvent ids. Retain rows for 45 days; pruning
 // uses received_at and is intentionally not part of the receiver.
+// Latest signal.changed view per method and coin. No UI yet.
+export const methodSignals = pgTable(
+  "method_signals",
+  {
+    methodId: text("method_id")
+      .notNull()
+      .references(() => methods.id),
+    slug: text("slug").notNull(),
+    symbol: text("symbol").notNull(),
+    direction: text("direction"),
+    family: text("family"),
+    timeframe: text("timeframe"),
+    reasons: jsonb("reasons").$type<string[] | null>(),
+    price: numeric("price"),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.methodId, t.slug] })],
+);
+
 export const webhookEvents = pgTable(
   "webhook_events",
   {
@@ -365,12 +394,20 @@ export const methodsRelations = relations(methods, ({ many }) => ({
   coins: many(methodCoins),
   subscriptions: many(methodSubscriptions),
   trades: many(trades),
+  signals: many(methodSignals),
   strategies: many(strategies),
 }));
 
 export const methodCoinsRelations = relations(methodCoins, ({ one }) => ({
   method: one(methods, {
     fields: [methodCoins.methodId],
+    references: [methods.id],
+  }),
+}));
+
+export const methodSignalsRelations = relations(methodSignals, ({ one }) => ({
+  method: one(methods, {
+    fields: [methodSignals.methodId],
     references: [methods.id],
   }),
 }));
@@ -434,6 +471,8 @@ export type MethodSubscription = typeof methodSubscriptions.$inferSelect;
 export type NewMethodSubscription = typeof methodSubscriptions.$inferInsert;
 export type Trade = typeof trades.$inferSelect;
 export type NewTrade = typeof trades.$inferInsert;
+export type MethodSignal = typeof methodSignals.$inferSelect;
+export type NewMethodSignal = typeof methodSignals.$inferInsert;
 export type WebhookEvent = typeof webhookEvents.$inferSelect;
 export type NewWebhookEvent = typeof webhookEvents.$inferInsert;
 export type User = typeof users.$inferSelect;

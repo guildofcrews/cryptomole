@@ -4,8 +4,10 @@ import { tryGetTradingDb } from "@/lib/trading/db";
 import { coinMethodResults } from "@/lib/trading/queries";
 import {
   coinStatusLabel,
+  formatEntryReasons,
   formatExitReason,
   formatFeeRate,
+  formatTradeSide,
   formatPctPnl,
   formatUsdPnl,
   formatWinRate,
@@ -39,6 +41,9 @@ export async function CoinMethodPanel({ slug }: { slug: string }) {
                   {method.name} mock trading
                 </p>
                 <h2 className="text-lg font-semibold text-white">Simulated results on this coin</h2>
+                {method.description ? (
+                  <p className="text-sm text-ui-muted mt-1">{method.description}</p>
+                ) : null}
               </div>
               {statusLabel && (
                 <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/10 text-amber-200 border border-amber-500/20">
@@ -77,13 +82,14 @@ export async function CoinMethodPanel({ slug }: { slug: string }) {
                       <th className="pb-2 font-medium">Side</th>
                       <th className="pb-2 font-medium">P&amp;L</th>
                       <th className="pb-2 font-medium">Closed</th>
-                      <th className="pb-2 font-medium">Why</th>
+                      <th className="pb-2 font-medium">Why entered</th>
+                      <th className="pb-2 font-medium">Why closed</th>
                     </tr>
                   </thead>
                   <tbody>
                     {method.recentTrades.map((trade) => (
                       <tr key={trade.tradeId} className="border-t border-white/5">
-                        <td className="py-2 capitalize text-white">{trade.side}</td>
+                        <td className="py-2 text-white">{formatTradeSide(trade.side)}</td>
                         <td className={`py-2 font-medium ${pnlClass(trade.net)}`}>
                           {formatUsdPnl(trade.net)}{" "}
                           <span className="text-ui-muted font-normal">{formatPctPnl(trade.net)}</span>
@@ -91,6 +97,7 @@ export async function CoinMethodPanel({ slug }: { slug: string }) {
                         <td className="py-2 text-ui-muted">
                           <LocalTime iso={trade.exitTime} />
                         </td>
+                        <td className="py-2 text-ui-muted">{formatEntryReasons(trade.reasons)}</td>
                         <td className="py-2 text-ui-muted">{formatExitReason(trade.exitReason)}</td>
                       </tr>
                     ))}
@@ -102,7 +109,8 @@ export async function CoinMethodPanel({ slug }: { slug: string }) {
             )}
 
             <p className="text-xs text-ui-muted mt-4">
-              {formatFeeRate(feeRate)}. Simulated results, not financial advice.{" "}
+              {formatFeeRate(feeRate)}. Simulated results, not financial advice. These are standard
+              rules, not tuned for profit. Shorts are mock shorts.{" "}
               <Link href="/mock-trading" className="text-ui-accent hover:text-white">
                 Follow {method.name} in Mock trading
               </Link>

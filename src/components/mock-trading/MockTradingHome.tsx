@@ -139,8 +139,6 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
 
   const active = strategies.filter((strategy) => strategy.status === "active");
   const stopped = strategies.filter((strategy) => strategy.status === "stopped");
-  const lockstep = methods[0];
-
   async function removeStrategy(id: string) {
     const response = await fetch(`/api/strategies/${id}`, { method: "DELETE" });
     if (!response.ok) {
@@ -158,8 +156,9 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
           <div className="cm-eyebrow">Mock trading</div>
           <h1 className="cm-h1 cm-h1--page">Follow a method on the coins you pick</h1>
           <p className="cm-lede">
-            Mock Trading lets you follow simulated trades from a research method such as Lockstep.
-            Results use a pretend $1,000 per trade.
+            Mock Trading lets you follow simulated trades from a research method such as Lockstep
+            or RSI. Results use a pretend $1,000 per trade. These are standard rules, not tuned
+            for profit.
           </p>
         </div>
         {user ? (
@@ -246,15 +245,17 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
           }}
         />
       ) : (
-        <SignedOutView methods={methods} lockstep={lockstep} />
+        <SignedOutView methods={methods} />
       )}
 
-      <p className="cm-note">Simulated results, not financial advice.</p>
+      <p className="cm-note">
+        Simulated results, not financial advice. These are standard rules, not tuned for profit.
+      </p>
     </div>
   );
 }
 
-function SignedOutView({ methods, lockstep }: { methods: Method[]; lockstep?: Method }) {
+function SignedOutView({ methods }: { methods: Method[] }) {
   return (
     <>
       <div className="cm-card">
@@ -262,8 +263,8 @@ function SignedOutView({ methods, lockstep }: { methods: Method[]; lockstep?: Me
           Sign in to start a strategy
         </h2>
         <p className="cm-lede" style={{ marginTop: 12 }}>
-          Choose Lockstep, name the strategy, and pick up to 10 visible coins. Open and closed mock
-          trades appear as the method makes them.
+          Choose a method, name the strategy, and pick up to 10 visible coins. Open and closed mock
+          trades appear as the method makes them. Shorts are mock shorts.
         </p>
         <div style={{ marginTop: 20 }}>
           <a href={googleSignInHref("/mock-trading")} className="cm-btn cm-btn--primary">
@@ -311,8 +312,8 @@ function SignedOutView({ methods, lockstep }: { methods: Method[]; lockstep?: Me
         </section>
       ))}
 
-      {!lockstep && methods.length === 0 && (
-        <div className="cm-empty">Lockstep results will show here when the method is available.</div>
+      {methods.length === 0 && (
+        <div className="cm-empty">Method results will show here when a method is available.</div>
       )}
     </>
   );
@@ -679,6 +680,7 @@ function NewStrategyPanel({
             ))}
           </select>
         </label>
+        {method?.description ? <p className="cm-sub">{method.description}</p> : null}
 
         <label>
           Name

@@ -1,6 +1,7 @@
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import {
   methodCoins,
+  methodSignals,
   methodSubscriptions,
   methods,
   trades,
@@ -16,13 +17,27 @@ export type SubscriptionRef = {
   methodId: string;
 };
 
-const SUPPORTED_VERSION = 1;
+const TRADE_VERSIONS = new Set([1, 2]);
+const SIGNAL_VERSION = 1;
 const SUPPORTED_TYPES = new Set([
   "trade.opened",
   "trade.closed",
   "trade.voided",
   "market.status_changed",
+  "signal.changed",
 ]);
+
+const V2_OPEN_FIELDS = [
+  "model",
+  "reasons",
+  "signalPrice",
+  "stopPrice",
+  "targetPrice",
+  "stake",
+  "filled",
+] as const;
+
+const V2_CLOSE_FIELDS = [...V2_OPEN_FIELDS, "gross", "bestPrice", "worstPrice"] as const;
 
 const OPENED_FIELDS = [
   "tradeId",
@@ -34,6 +49,7 @@ const OPENED_FIELDS = [
   "entryTime",
   "entryPrice",
   "fillQuality",
+  ...V2_OPEN_FIELDS,
 ] as const;
 
 const CLOSED_FIELDS = [
@@ -46,6 +62,7 @@ const CLOSED_FIELDS = [
   "feeRate",
   "holdMinutes",
   "revision",
+  ...V2_CLOSE_FIELDS,
 ] as const;
 
 const VOIDED_FIELDS = [
@@ -68,6 +85,19 @@ type TradeIdentity = {
   quoteAsset: string;
   side: string;
   entryTime: Date;
+};
+
+type V2TradeFields = {
+  model: string | null;
+  reasons: string[] | null;
+  signalPrice: string | null;
+  stopPrice: string | null;
+  targetPrice: string | null;
+  stake: string | null;
+  filled: string | null;
+  gross: string | null;
+  bestPrice: string | null;
+  worstPrice: string | null;
 };
 
 /**
@@ -103,15 +133,12 @@ export async function receiveMachEvent(
       .returning({ id: webhookEvents.id });
     if (claimed.length === 0) return;
 
-    if (!SUPPORTED_TYPES.has(type) || event.standardversion !== SUPPORTED_VERSION) {
+    if (!isSupportedEvent(type, event.standardversion)) {
       console.warn(
         `[mach-webhook] ignored ${type} standardversion ${String(event.standardversion)} (${id})`,
       );
       return;
     }
-
-    const subscription = await resolveSubscription(tx, id, event);
-    if (!subscription) return;
 
     const data = asRecord(event.data);
     if (!data) {
@@ -119,13 +146,27 @@ export async function receiveMachEvent(
       return;
     }
 
+    if (type === "signal.changed") {
+      const methodId = await resolveMethodId(tx, id, event);
+      if (!methodId) return;
+      const payload = { ...data };
+      if (payload.subject === undefined && event.subject !== undefined) {
+        payload.subject = event.subject;
+      }
+      await applySignal(tx, id, methodId, payload);
+      return;
+    }
+
+    const subscription = await resolveSubscription(tx, id, event);
+    if (!subscription) return;
+
     await applyMachPayload(tx, id, subscription, type, data, "webhook");
   });
 }
 
 /**
- * Apply one trade or status payload with the same upsert rules as the webhook
- * receiver. Reconcile uses this with `source = 'reconcile'`.
+ * Apply one trade, status, or view payload with the same upsert rules as the
+ * webhook receiver. Reconcile uses this with `source = 'reconcile'`.
  */
 export async function applyMachRecord(
   db: MachDatabase,
@@ -152,6 +193,35 @@ async function applyMachPayload(
   else if (type === "trade.closed") await applyClosed(tx, logId, subscription, data, source);
   else if (type === "trade.voided") await applyVoided(tx, logId, subscription, data, source);
   else if (type === "market.status_changed") await applyStatus(tx, logId, subscription, data);
+  else if (type === "signal.changed") await applySignal(tx, logId, subscription.methodId, data);
+}
+
+function isSupportedEvent(type: string, version: unknown): boolean {
+  if (!SUPPORTED_TYPES.has(type)) return false;
+  if (type === "trade.opened" || type === "trade.closed") {
+    return typeof version === "number" && TRADE_VERSIONS.has(version);
+  }
+  if (type === "signal.changed") return version === SIGNAL_VERSION;
+  return version === 1;
+}
+
+async function resolveMethodId(
+  tx: Tx,
+  eventId: string,
+  event: Record<string, unknown>,
+): Promise<string | null> {
+  const flowId = flowIdFromSource(event.source);
+  if (flowId) {
+    const rows = await tx
+      .select({ id: methods.id })
+      .from(methods)
+      .where(eq(methods.machFlowId, flowId))
+      .limit(1);
+    if (rows[0]) return rows[0].id;
+  }
+
+  const subscription = await resolveSubscription(tx, eventId, event);
+  return subscription?.methodId ?? null;
 }
 
 async function resolveSubscription(
@@ -185,10 +255,24 @@ async function resolveSubscription(
   }
 
   const flowId = flowIdFromSource(event.source);
-  if (flowId && flowId !== row.machFlowId) {
-    console.warn(
-      `[mach-webhook] event ${eventId} source flow ${flowId} does not match method ${row.methodId} (${row.machFlowId})`,
-    );
+  if (flowId) {
+    const sourceMethods = await tx
+      .select({ id: methods.id })
+      .from(methods)
+      .where(eq(methods.machFlowId, flowId))
+      .limit(1);
+    const sourceMethodId = sourceMethods[0]?.id;
+    if (sourceMethodId && sourceMethodId !== row.methodId) {
+      console.warn(
+        `[mach-webhook] event ${eventId} source flow ${flowId} does not match externalref ${externalRef} (${row.methodId}); not applied`,
+      );
+      return null;
+    }
+    if (!sourceMethodId && flowId !== row.machFlowId) {
+      console.warn(
+        `[mach-webhook] event ${eventId} source flow ${flowId} does not match method ${row.methodId} (${row.machFlowId})`,
+      );
+    }
   }
   if (typeof event.subscriptionid === "number" && event.subscriptionid !== row.machSubscriptionId) {
     console.warn(
@@ -196,7 +280,17 @@ async function resolveSubscription(
     );
   }
 
-  return { machSubscriptionId: row.machSubscriptionId, methodId: row.methodId };
+  const methodId = flowId
+    ? (
+        await tx
+          .select({ id: methods.id })
+          .from(methods)
+          .where(eq(methods.machFlowId, flowId))
+          .limit(1)
+      )[0]?.id ?? row.methodId
+    : row.methodId;
+
+  return { machSubscriptionId: row.machSubscriptionId, methodId };
 }
 
 async function applyOpened(
@@ -214,6 +308,7 @@ async function applyOpened(
   }
 
   const slug = await slugForSymbol(tx, eventId, subscription.methodId, identity.symbol);
+  const v2 = readV2Fields(data, false);
   await tx
     .insert(trades)
     .values({
@@ -231,6 +326,7 @@ async function applyOpened(
       entryPrice,
       fillQuality: asNullableString(data.fillQuality),
       revision: 0,
+      ...v2,
       extra: extraFields(data, OPENED_FIELDS),
       source,
     })
@@ -276,6 +372,7 @@ async function applyClosed(
   const bookedNet = hasBookedNet ? asDecimal(data.bookedNet) : null;
   const slug = await slugForSymbol(tx, eventId, subscription.methodId, identity.symbol);
   const extra = extraFields(data, CLOSED_FIELDS);
+  const v2 = readV2Fields(data, true);
 
   await tx
     .insert(trades)
@@ -303,6 +400,7 @@ async function applyClosed(
       fillQuality: asNullableString(data.fillQuality),
       revision,
       voidReason: null,
+      ...v2,
       extra,
       source,
     })
@@ -330,6 +428,7 @@ async function applyClosed(
         fillQuality: asNullableString(data.fillQuality),
         revision,
         voidReason: null,
+        ...v2,
         extra,
         source,
         updatedAt: new Date(),
@@ -455,6 +554,48 @@ async function applyStatus(
     });
 }
 
+async function applySignal(
+  tx: Tx,
+  eventId: string,
+  methodId: string,
+  data: Record<string, unknown>,
+): Promise<void> {
+  const symbol = symbolFromSignal(data);
+  const at = asTimestamp(data.at);
+  if (!symbol || !at) {
+    console.warn(`[mach-webhook] event ${eventId} signal.changed is missing symbol or at`);
+    return;
+  }
+
+  const slug = await slugForSymbol(tx, eventId, methodId, symbol);
+  await tx
+    .insert(methodSignals)
+    .values({
+      methodId,
+      slug,
+      symbol,
+      direction: asNullableString(data.direction),
+      family: asNullableString(data.family),
+      timeframe: asNullableString(data.timeframe),
+      reasons: asReasons(data.reasons),
+      price: asDecimal(data.price),
+      at,
+    })
+    .onConflictDoUpdate({
+      target: [methodSignals.methodId, methodSignals.slug],
+      set: {
+        symbol,
+        direction: asNullableString(data.direction),
+        family: asNullableString(data.family),
+        timeframe: asNullableString(data.timeframe),
+        reasons: asReasons(data.reasons),
+        price: asDecimal(data.price),
+        at,
+      },
+      setWhere: lt(methodSignals.at, at),
+    });
+}
+
 async function slugForSymbol(
   tx: Tx,
   eventId: string,
@@ -506,6 +647,21 @@ function readIdentity(data: Record<string, unknown>): TradeIdentity | null {
   return { tradeId, symbol, venue, baseAsset, quoteAsset, side, entryTime };
 }
 
+function readV2Fields(data: Record<string, unknown>, closed: boolean): V2TradeFields {
+  return {
+    model: asNullableString(data.model),
+    reasons: asReasons(data.reasons),
+    signalPrice: asDecimal(data.signalPrice),
+    stopPrice: asDecimal(data.stopPrice),
+    targetPrice: asDecimal(data.targetPrice),
+    stake: asDecimal(data.stake),
+    filled: asDecimal(data.filled),
+    gross: closed ? asDecimal(data.gross) : null,
+    bestPrice: closed ? asDecimal(data.bestPrice) : null,
+    worstPrice: closed ? asDecimal(data.worstPrice) : null,
+  };
+}
+
 function extraFields(
   data: Record<string, unknown>,
   standardFields: readonly string[],
@@ -515,6 +671,15 @@ function extraFields(
     if (!standardFields.includes(key)) extra[key] = value;
   }
   return extra;
+}
+
+function symbolFromSignal(data: Record<string, unknown>): string | null {
+  const symbol = asString(data.symbol);
+  if (symbol) return symbol;
+  const subject = asString(data.subject);
+  if (!subject) return null;
+  const parts = subject.split(":");
+  return parts[parts.length - 1] || null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -529,6 +694,13 @@ function asString(value: unknown): string | null {
 function asNullableString(value: unknown): string | null {
   if (typeof value !== "string" || value.length === 0) return null;
   return value;
+}
+
+function asReasons(value: unknown): string[] | null {
+  if (value === null || value === undefined) return null;
+  if (!Array.isArray(value)) return null;
+  const reasons = value.filter((item): item is string => typeof item === "string" && item.length > 0);
+  return reasons;
 }
 
 function asInteger(value: unknown): number | null {
