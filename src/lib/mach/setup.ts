@@ -150,7 +150,7 @@ export async function setupMach(options: SetupMachOptions): Promise<SetupMachRes
 /**
  * Ask Mach to POST signed sample webhooks. Does not create subscriptions
  * and does not write to the database. Samples are marked test: true, so the
- * receiver returns 200 and books nothing.
+ * receiver logs a [mach-dry-run] mapping line, returns 200, and books nothing.
  */
 export async function sendMachTestWebhooks(options: {
   apiKey: string;

@@ -735,7 +735,198 @@ describe("POST /api/webhooks/mach", () => {
     assert.equal(num(rows[0].price), 55.5);
     assert.equal(rows[0].at.toISOString(), "2026-12-15T06:00:00.000Z");
   });
+
+  it("logs a dry-run mapping for test events that matches the real write", async () => {
+    const v2Closed = closedData({
+      model: "ema-trend",
+      reasons: ["EMA 20 crossed above EMA 50 on the 1h close"],
+      signalPrice: 55.4,
+      stopPrice: null,
+      targetPrice: null,
+      stake: 1000,
+      filled: 1000,
+      gross: 0.0025,
+      bestPrice: 55.7,
+      worstPrice: 55.3,
+      exitNotes: ["Opposite EMA cross"],
+    });
+    const signal = {
+      direction: "bullish",
+      family: "trend",
+      timeframe: "1h",
+      reasons: ["EMA cross"],
+      price: 55.5,
+      at: "2026-12-15T06:00:00Z",
+    };
+
+    const openedLog = await captureDryRun(
+      event("trade.opened", openedData({ model: "rsi", reasons: null, stopPrice: null }), {
+        id: "evt_dry_open",
+        test: true,
+        standardversion: 2,
+      }),
+    );
+    assert.equal((await tradeRows()).length, 0);
+    assert.equal((await eventRows()).length, 0);
+    assert.equal(
+      (await send(event("trade.opened", openedData({ model: "rsi", reasons: null, stopPrice: null }), {
+        id: "evt_real_open",
+        standardversion: 2,
+      }))).response.status,
+      200,
+    );
+    assert.deepEqual(openedLog.record, tradeRecordFromRow((await tradeRows())[0]));
+    assert.equal(openedLog.method, "lockstep");
+    assert.equal(openedLog.group, "lockstep/group-1");
+    assert.equal(openedLog.type, "trade.opened");
+    assert.equal(openedLog.standardversion, 2);
+
+    await client.exec("TRUNCATE trades, webhook_events CASCADE");
+
+    const closedLog = await captureDryRun(
+      event("trade.closed", v2Closed, { id: "evt_dry_close", test: true, standardversion: 2 }),
+    );
+    assert.equal((await tradeRows()).length, 0);
+    assert.equal(
+      (await send(event("trade.closed", v2Closed, { id: "evt_real_close", standardversion: 2 })))
+        .response.status,
+      200,
+    );
+    assert.deepEqual(closedLog.record, tradeRecordFromRow((await tradeRows())[0]));
+    assert.equal(closedLog.record?.stop_price, null);
+    assert.equal(closedLog.record?.target_price, null);
+    assert.deepEqual((closedLog.record?.extra as { exitNotes?: unknown }).exitNotes, [
+      "Opposite EMA cross",
+    ]);
+
+    const v1Log = await captureDryRun(
+      event("trade.closed", closedData(), { id: "evt_dry_v1", test: true, standardversion: 1 }),
+    );
+    assert.equal(v1Log.standardversion, 1);
+    assert.equal(v1Log.record?.status, "closed");
+    assert.equal(v1Log.record?.model, null);
+
+    const signalLog = await captureDryRun(
+      event("signal.changed", signal, {
+        id: "evt_dry_signal",
+        test: true,
+        standardversion: 1,
+        subject: "binance:SOLUSDT",
+      }),
+    );
+    assert.equal((await db.select().from(methodSignals)).length, 0);
+    assert.equal(
+      (
+        await send(
+          event("signal.changed", signal, {
+            id: "evt_real_signal",
+            standardversion: 1,
+            subject: "binance:SOLUSDT",
+          }),
+        )
+      ).response.status,
+      200,
+    );
+    const [stored] = await db.select().from(methodSignals);
+    assert.deepEqual(signalLog.record, {
+      method_id: stored.methodId,
+      slug: stored.slug,
+      symbol: stored.symbol,
+      direction: stored.direction,
+      family: stored.family,
+      timeframe: stored.timeframe,
+      reasons: stored.reasons,
+      price: stored.price,
+      at: stored.at.toISOString(),
+    });
+    assert.equal(JSON.stringify(signalLog).includes(SECRET), false);
+  });
+
+  it("logs null method and group on a test event when no subscription resolves", async () => {
+    const log = await captureDryRun(
+      event("trade.closed", closedData({ model: "rsi" }), {
+        id: "evt_dry_unresolved",
+        test: true,
+        standardversion: 2,
+        externalref: "rsi/group-1",
+      }),
+    );
+    assert.equal(log.method, null);
+    assert.equal(log.group, null);
+    assert.equal(log.record?.model, "rsi");
+    assert.equal(log.record?.mach_subscription_id, null);
+    assert.equal((await tradeRows()).length, 0);
+    assert.equal((await eventRows()).length, 0);
+  });
 });
+
+type DryRunLog = {
+  type: string;
+  standardversion: number | null;
+  method: string | null;
+  group: string | null;
+  record: Record<string, unknown> | null;
+};
+
+async function captureDryRun(body: unknown): Promise<DryRunLog> {
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (...args: unknown[]) => {
+    lines.push(args.map(String).join(" "));
+  };
+  try {
+    const { response } = await send(body);
+    assert.equal(response.status, 200);
+  } finally {
+    console.log = original;
+  }
+  const line = lines.find((entry) => entry.startsWith("[mach-dry-run] "));
+  assert.ok(line, "expected a [mach-dry-run] log line");
+  return JSON.parse(line.slice("[mach-dry-run] ".length)) as DryRunLog;
+}
+
+function tradeRecordFromRow(row: typeof trades.$inferSelect): Record<string, unknown> {
+  const record: Record<string, unknown> = {
+    mach_subscription_id: row.machSubscriptionId,
+    trade_id: row.tradeId,
+    method_id: row.methodId,
+    slug: row.slug,
+    symbol: row.symbol,
+    venue: row.venue,
+    base_asset: row.baseAsset,
+    quote_asset: row.quoteAsset,
+    side: row.side,
+    status: row.status,
+    entry_time: row.entryTime.toISOString(),
+    entry_price: row.entryPrice,
+    fill_quality: row.fillQuality,
+    revision: row.revision,
+    model: row.model,
+    reasons: row.reasons,
+    signal_price: row.signalPrice,
+    stop_price: row.stopPrice,
+    target_price: row.targetPrice,
+    stake: row.stake,
+    filled: row.filled,
+    gross: row.gross,
+    best_price: row.bestPrice,
+    worst_price: row.worstPrice,
+    extra: row.extra,
+    source: row.source,
+  };
+  if (row.status === "closed") {
+    record.exit_time = row.exitTime?.toISOString() ?? null;
+    record.exit_price = row.exitPrice;
+    record.exit_reason = row.exitReason;
+    record.net = row.net;
+    record.booked_net = row.bookedNet;
+    record.result = row.result;
+    record.fee_rate = row.feeRate;
+    record.hold_minutes = row.holdMinutes;
+    record.void_reason = row.voidReason;
+  }
+  return record;
+}
 
 function databaseThatRejectsTrades(real: PgliteDatabase<typeof schema>): MachDatabase {
   return {
