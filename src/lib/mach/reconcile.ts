@@ -10,8 +10,11 @@ import {
 import { applyMachRecord, type SubscriptionRef } from "./apply";
 import { MachClient, type MachFetch } from "./client";
 import {
-  DEFAULT_RECORD_COLLECTIONS,
+  LOCKSTEP_FLOW_ID,
+  LOCKSTEP_RECORD_COLLECTIONS,
   RECONCILE_OVERLAP_MS,
+  TA_RECORD_COLLECTIONS,
+  TRADE_CATCHUP_LOOKBACK_MS,
   WEBHOOK_EVENT_RETENTION_DAYS,
 } from "./constants";
 import type { MachDatabase } from "./db";
@@ -25,10 +28,30 @@ export type ReconcileOptions = {
   now?: () => Date;
 };
 
+export type ReconcileSubscriptionStatus = "ok" | "skipped" | "error";
+
+export type ReconcileSubscriptionResult = {
+  subscriptionId: number;
+  methodId: string;
+  status: ReconcileSubscriptionStatus;
+  collections: string[];
+  recordsApplied: number;
+  skippedCollections: string[];
+  error?: string;
+};
+
+export type ReconcileSummary = {
+  ok: number;
+  skipped: number;
+  error: number;
+};
+
 export type ReconcileResult = {
   subscriptions: number;
   recordsApplied: number;
   webhookEventsPurged: number;
+  summary: ReconcileSummary;
+  results: ReconcileSubscriptionResult[];
 };
 
 type ActiveSubscription = SubscriptionRef & {
@@ -52,27 +75,19 @@ export async function reconcileMach(options: ReconcileOptions): Promise<Reconcil
 
   const subscriptions = await loadActiveSubscriptions(options.db);
   const collectionsByFlow = new Map<string, string[]>();
+  const results: ReconcileSubscriptionResult[] = [];
   let recordsApplied = 0;
 
   for (const subscription of subscriptions) {
-    let collections = collectionsByFlow.get(subscription.machFlowId);
-    if (!collections) {
-      collections = await loadCollections(client, subscription.machFlowId);
-      collectionsByFlow.set(subscription.machFlowId, collections);
-    }
-
-    for (const collection of collections) {
-      const updatedSince = await lastSeenSince(
-        options.db,
-        subscription,
-        collection,
-      );
-      const records = await fetchRecords(client, subscription.machSubscriptionId, collection, updatedSince);
-      for (const record of records) {
-        const applied = await applyRecord(options.db, subscription, collection, record);
-        if (applied) recordsApplied += 1;
-      }
-    }
+    const result = await reconcileSubscription(
+      options.db,
+      client,
+      subscription,
+      collectionsByFlow,
+      now,
+    );
+    results.push(result);
+    recordsApplied += result.recordsApplied;
   }
 
   const webhookEventsPurged = await purgeWebhookEvents(options.db, now);
@@ -81,6 +96,77 @@ export async function reconcileMach(options: ReconcileOptions): Promise<Reconcil
     subscriptions: subscriptions.length,
     recordsApplied,
     webhookEventsPurged,
+    summary: {
+      ok: results.filter((row) => row.status === "ok").length,
+      skipped: results.filter((row) => row.status === "skipped").length,
+      error: results.filter((row) => row.status === "error").length,
+    },
+    results,
+  };
+}
+
+async function reconcileSubscription(
+  db: MachDatabase,
+  client: MachClient,
+  subscription: ActiveSubscription,
+  collectionsByFlow: Map<string, string[]>,
+  now: Date,
+): Promise<ReconcileSubscriptionResult> {
+  const skippedCollections: string[] = [];
+  let recordsApplied = 0;
+  let collections: string[] = [];
+
+  try {
+    collections = collectionsByFlow.get(subscription.machFlowId) ?? [];
+    if (collections.length === 0) {
+      collections = await loadCollections(client, subscription.machFlowId);
+      collectionsByFlow.set(subscription.machFlowId, collections);
+    }
+
+    for (const collection of collections) {
+      try {
+        const updatedSince = await lastSeenSince(db, subscription, collection, now);
+        const records = await fetchRecords(
+          client,
+          subscription.machSubscriptionId,
+          collection,
+          updatedSince,
+        );
+        for (const record of records) {
+          const applied = await applyRecord(db, subscription, collection, record);
+          if (applied) recordsApplied += 1;
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "collection fetch failed";
+        console.warn(
+          `[mach-reconcile] subscription ${subscription.machSubscriptionId} ${collection}: ${message}; continuing`,
+        );
+        skippedCollections.push(collection);
+      }
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "subscription reconcile failed";
+    console.warn(
+      `[mach-reconcile] subscription ${subscription.machSubscriptionId} failed: ${message}; continuing`,
+    );
+    return {
+      subscriptionId: subscription.machSubscriptionId,
+      methodId: subscription.methodId,
+      status: "error",
+      collections,
+      recordsApplied,
+      skippedCollections,
+      error: message,
+    };
+  }
+
+  return {
+    subscriptionId: subscription.machSubscriptionId,
+    methodId: subscription.methodId,
+    status: skippedCollections.length > 0 ? "skipped" : "ok",
+    collections,
+    recordsApplied,
+    skippedCollections,
   };
 }
 
@@ -99,28 +185,123 @@ async function loadActiveSubscriptions(db: MachDatabase): Promise<ActiveSubscrip
 }
 
 async function loadCollections(client: MachClient, flowId: string): Promise<string[]> {
-  try {
-    const payload = await client.getJson(`/v1/flows/${flowId}`);
-    const collections = collectionsFromFlow(payload);
-    if (collections.length > 0) return collections;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "flow lookup failed";
-    console.warn(`[mach-reconcile] ${message}; using default record collections`);
-  }
-  return [...DEFAULT_RECORD_COLLECTIONS];
+  const allowed = defaultCollectionsForFlow(flowId);
+  const fromFlow = allowedCollections(
+    await collectionsFromEndpoint(client, `/v1/flows/${flowId}`),
+    allowed,
+  );
+  if (fromFlow.length > 0) return fromFlow;
+
+  const fromAsyncApi = allowedCollections(
+    await collectionsFromEndpoint(client, `/v1/flows/${flowId}/asyncapi`),
+    allowed,
+  );
+  if (fromAsyncApi.length > 0) return fromAsyncApi;
+
+  const fromCatalogue = allowedCollections(await collectionsFromCatalogue(client, flowId), allowed);
+  if (fromCatalogue.length > 0) return fromCatalogue;
+
+  console.warn(
+    `[mach-reconcile] no collections discovered for ${flowId}; using ${allowed.join(", ")}`,
+  );
+  return allowed;
 }
 
-function collectionsFromFlow(payload: unknown): string[] {
+function allowedCollections(discovered: string[], allowed: string[]): string[] {
+  const allowedSet = new Set(allowed);
+  return discovered.filter((collection) => allowedSet.has(collection));
+}
+
+async function collectionsFromCatalogue(client: MachClient, flowId: string): Promise<string[]> {
+  try {
+    const { status, body } = await client.getJsonAllowingErrors("/v1/flows");
+    if (status < 200 || status >= 300) {
+      console.warn(`[mach-reconcile] Mach GET /v1/flows failed with ${status}`);
+      return [];
+    }
+    const flow = findFlow(body, flowId);
+    return flow ? collectionsFromPayload(flow) : [];
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "collection lookup failed";
+    console.warn(`[mach-reconcile] ${message}`);
+    return [];
+  }
+}
+
+function findFlow(payload: unknown, flowId: string): unknown {
+  if (Array.isArray(payload)) {
+    for (const item of payload) {
+      const found = findFlow(item, flowId);
+      if (found) return found;
+    }
+    return null;
+  }
   const record = asRecord(payload);
-  const events = Array.isArray(record?.events) ? record.events : [];
-  const collections = new Set<string>();
-  for (const event of events) {
-    const row = asRecord(event);
-    if (typeof row?.collection === "string" && row.collection.length > 0) {
-      collections.add(normalizeCollection(row.collection));
+  if (!record) return null;
+  if (record.id === flowId || record.flowId === flowId || record.flow_id === flowId) {
+    return record;
+  }
+  for (const nested of Object.values(record)) {
+    if (nested && typeof nested === "object") {
+      const found = findFlow(nested, flowId);
+      if (found) return found;
     }
   }
+  return null;
+}
+
+async function collectionsFromEndpoint(client: MachClient, path: string): Promise<string[]> {
+  try {
+    const { status, body } = await client.getJsonAllowingErrors(path);
+    if (status < 200 || status >= 300) {
+      console.warn(`[mach-reconcile] Mach GET ${path} failed with ${status}`);
+      return [];
+    }
+    return collectionsFromPayload(body);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "collection lookup failed";
+    console.warn(`[mach-reconcile] ${message}`);
+    return [];
+  }
+}
+
+function defaultCollectionsForFlow(flowId: string): string[] {
+  if (flowId === LOCKSTEP_FLOW_ID) return [...LOCKSTEP_RECORD_COLLECTIONS];
+  return [...TA_RECORD_COLLECTIONS];
+}
+
+function collectionsFromPayload(payload: unknown): string[] {
+  const collections = new Set<string>();
+  collectCollections(payload, collections);
   return [...collections];
+}
+
+function collectCollections(value: unknown, collections: Set<string>) {
+  if (Array.isArray(value)) {
+    for (const item of value) collectCollections(item, collections);
+    return;
+  }
+  const record = asRecord(value);
+  if (!record) return;
+
+  if (typeof record.collection === "string" && record.collection.length > 0) {
+    collections.add(normalizeCollection(record.collection));
+  }
+  if (typeof record.type === "string") {
+    const fromType = collectionFromEventType(record.type);
+    if (fromType) collections.add(fromType);
+  }
+
+  for (const nested of Object.values(record)) {
+    if (nested && typeof nested === "object") collectCollections(nested, collections);
+  }
+}
+
+function collectionFromEventType(type: string): string | null {
+  if (type.startsWith("trade.")) return "trades";
+  if (type === "market.status_changed") return "coin_status";
+  if (type === "signal.changed" || type.startsWith("signal.")) return "views";
+  return null;
 }
 
 function normalizeCollection(collection: string): string {
@@ -133,6 +314,7 @@ async function lastSeenSince(
   db: MachDatabase,
   subscription: ActiveSubscription,
   collection: string,
+  now: Date,
 ): Promise<string> {
   const fallback = subscription.createdAt;
   let lastSeen = fallback;
@@ -143,6 +325,10 @@ async function lastSeenSince(
       .from(trades)
       .where(eq(trades.machSubscriptionId, subscription.machSubscriptionId));
     if (row?.lastSeen) lastSeen = row.lastSeen;
+    const lookback = new Date(now.getTime() - TRADE_CATCHUP_LOOKBACK_MS);
+    if (lastSeen.getTime() > lookback.getTime() && fallback.getTime() < lastSeen.getTime()) {
+      lastSeen = lookback.getTime() > fallback.getTime() ? lookback : fallback;
+    }
   } else if (collection === "views") {
     const [row] = await db
       .select({ lastSeen: max(methodSignals.at) })

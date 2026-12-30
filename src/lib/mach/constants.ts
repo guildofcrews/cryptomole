@@ -19,6 +19,10 @@ export const LOCKSTEP_GROUP_COUNT = 5;
 /** Catch-up overlap so a late webhook and the next cron still see the same records. */
 export const RECONCILE_OVERLAP_MS = 15 * 60 * 1000;
 
-export const DEFAULT_RECORD_COLLECTIONS = ["trades", "coin_status"] as const;
+export const LOCKSTEP_RECORD_COLLECTIONS = ["trades", "coin_status"] as const;
+export const TA_RECORD_COLLECTIONS = ["trades", "views"] as const;
+
+/** Re-read a week of trades so a later stored row cannot hide an earlier gap. */
+export const TRADE_CATCHUP_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type TradeSource = "webhook" | "reconcile";
