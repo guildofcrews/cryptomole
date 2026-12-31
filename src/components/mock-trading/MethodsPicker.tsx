@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { methodSummary, type MethodAbout } from "@/lib/mach/about-view";
 import { aboutGlance, aboutTabs } from "@/lib/mach/about-panel";
 import { methodSteps } from "@/lib/mach/about-view";
@@ -34,6 +35,7 @@ export function MethodsPicker({
   onExpandedChange,
   signedIn,
   onStartStrategy,
+  children,
 }: {
   methods: PickerMethod[];
   selectedId: string;
@@ -46,6 +48,7 @@ export function MethodsPicker({
   onExpandedChange: (value: boolean) => void;
   signedIn: boolean;
   onStartStrategy: (methodId: string) => void;
+  children?: ReactNode;
 }) {
   const selected = methods.find((method) => method.id === selectedId) ?? methods[0];
   const visibleIds = visibleMethodIds({
@@ -68,7 +71,7 @@ export function MethodsPicker({
         : "Most followed on Crypto Mole";
 
   return (
-    <section className="cm-section cm-section--methods">
+    <section className="cm-section cm-section--methods" id="methods" tabIndex={-1}>
       <div className="cm-methods__head">
         <div className="cm-section__title">
           <h2 className="cm-h2">Methods</h2>
@@ -212,6 +215,7 @@ export function MethodsPicker({
           onStartStrategy={onStartStrategy}
         />
       ) : null}
+      {children}
     </section>
   );
 }

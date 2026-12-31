@@ -11,7 +11,6 @@ import {
 import { AUTH_CHANGED_EVENT, googleSignInHref } from "@/lib/auth/header";
 import { CoinLogo } from "@/components/CoinLogo";
 import { LocalTime } from "./LocalTime";
-import { MethodAboutExtras } from "./MethodAboutExtras";
 import { MethodIcon } from "./MethodIcon";
 import { MethodsPicker } from "./MethodsPicker";
 import {
@@ -176,9 +175,26 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
     "lockstep";
 
   function openNewStrategy(methodId?: string) {
-    setSelectedMethodId(methodId ?? selectedMethodIdSafe);
-    setNewMethodId(methodId ?? selectedMethodIdSafe);
+    if (user === null) {
+      window.location.assign(googleSignInHref("/mock-trading"));
+      return;
+    }
+    if (!user) return;
+    const nextMethodId = methodId ?? selectedMethodIdSafe;
+    setSelectedMethodId(nextMethodId);
+    setNewMethodId(nextMethodId);
     setShowNew(true);
+    window.setTimeout(() => {
+      const form = document.getElementById("new-strategy-form");
+      form?.scrollIntoView({ behavior: "smooth", block: "start" });
+      const name = document.getElementById("new-strategy-name");
+      if (name instanceof HTMLInputElement) name.focus({ preventScroll: true });
+    }, 40);
+  }
+
+  function selectMethod(methodId: string) {
+    setSelectedMethodId(methodId);
+    if (showNew) setNewMethodId(methodId);
   }
 
   async function removeStrategy(id: string) {
@@ -215,7 +231,7 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
             for profit.
           </p>
         </div>
-        {user ? (
+        {user === undefined ? null : (
           <button
             type="button"
             className="cm-btn cm-btn--primary"
@@ -235,11 +251,7 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
             </svg>
             New strategy
           </button>
-        ) : user === null ? (
-          <a href={googleSignInHref("/mock-trading")} className="cm-btn cm-btn--primary">
-            Sign in
-          </a>
-        ) : null}
+        )}
       </header>
 
       {signin === "unavailable" && (
@@ -254,22 +266,6 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
       ) : null}
       {error && <div className="cm-banner cm-banner--error">{error}</div>}
 
-      {methods.length > 0 ? (
-        <MethodsPicker
-          methods={methods}
-          selectedId={selectedMethodIdSafe}
-          onSelect={setSelectedMethodId}
-          view={view}
-          onViewChange={setView}
-          query={query}
-          onQueryChange={setQuery}
-          expanded={expanded}
-          onExpandedChange={setExpanded}
-          signedIn={Boolean(user)}
-          onStartStrategy={openNewStrategy}
-        />
-      ) : null}
-
       {user === undefined ? (
         <div className="cm-card" style={{ textAlign: "center" }}>
           <div className="spinner mx-auto mb-3" />
@@ -282,18 +278,41 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
           stopped={stopped}
           tab={tab}
           setTab={setTab}
-          showNew={showNew}
-          newMethodId={newMethodId}
-          setShowNew={setShowNew}
           onDelete={removeStrategy}
-          onCreated={async () => {
-            setShowNew(false);
-            await load();
-          }}
+          onNewStrategy={() => openNewStrategy()}
         />
       ) : (
         <SignedOutView />
       )}
+
+      {methods.length > 0 ? (
+        <MethodsPicker
+          methods={methods}
+          selectedId={selectedMethodIdSafe}
+          onSelect={selectMethod}
+          view={view}
+          onViewChange={setView}
+          query={query}
+          onQueryChange={setQuery}
+          expanded={expanded}
+          onExpandedChange={setExpanded}
+          signedIn={Boolean(user)}
+          onStartStrategy={openNewStrategy}
+        >
+          {showNew && user ? (
+            <NewStrategyForm
+              key={newMethodId ?? selectedMethodIdSafe}
+              methods={methods}
+              methodId={newMethodId ?? selectedMethodIdSafe}
+              onCancel={() => setShowNew(false)}
+              onCreated={async () => {
+                setShowNew(false);
+                await load();
+              }}
+            />
+          ) : null}
+        </MethodsPicker>
+      ) : null}
 
       <p className="cm-note">
         Simulated results, not financial advice. These are standard rules, not tuned for profit.
@@ -327,37 +346,22 @@ function SignedInView({
   stopped,
   tab,
   setTab,
-  showNew,
-  newMethodId,
-  setShowNew,
   onDelete,
-  onCreated,
+  onNewStrategy,
 }: {
   methods: Method[];
   active: Strategy[];
   stopped: Strategy[];
   tab: "running" | "stopped";
   setTab: (value: "running" | "stopped") => void;
-  showNew: boolean;
-  newMethodId: string | null;
-  setShowNew: (value: boolean) => void;
   onDelete: (id: string) => Promise<void>;
-  onCreated: () => Promise<void>;
+  onNewStrategy: () => void;
 }) {
   const visible = tab === "running" ? active : stopped;
+  const hasStrategies = active.length + stopped.length > 0;
 
   return (
     <>
-      {showNew && (
-        <NewStrategyPanel
-          key={newMethodId ?? "new"}
-          methods={methods}
-          initialMethodId={newMethodId}
-          onCancel={() => setShowNew(false)}
-          onCreated={onCreated}
-        />
-      )}
-
       <section className="cm-section">
         <div className="cm-section__head">
           <div className="cm-section__title">
@@ -384,8 +388,19 @@ function SignedInView({
 
         {tab === "running" ? (
           active.length === 0 ? (
-            <div className="cm-empty">
-              No active strategies yet. Start one to follow mock trades on your coins.
+            <div className={`cm-empty${hasStrategies ? "" : " cm-empty--action"}`}>
+              <div className="cm-empty__copy">
+                <p>
+                  {hasStrategies
+                    ? "No running strategies. Start one to follow mock trades on your coins."
+                    : "No strategies yet. Pick a method and start one on the coins you choose."}
+                </p>
+              </div>
+              {!hasStrategies ? (
+                <button type="button" className="cm-btn cm-btn--primary" onClick={onNewStrategy}>
+                  New strategy
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="cm-section">
@@ -603,29 +618,26 @@ function StoppedStrategyCard({
   );
 }
 
-function NewStrategyPanel({
+function NewStrategyForm({
   methods,
-  initialMethodId,
+  methodId,
   onCancel,
   onCreated,
 }: {
   methods: Method[];
-  initialMethodId: string | null;
+  methodId: string;
   onCancel: () => void;
   onCreated: () => Promise<void>;
 }) {
-  const startMethod =
-    methods.find((item) => item.id === initialMethodId) ?? methods[0];
-  const [methodId, setMethodId] = useState(startMethod?.id ?? "");
-  const [name, setName] = useState(startMethod?.name ? `${startMethod.name} strategy` : "");
-  const [selected, setSelected] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-
   const method = useMemo(
     () => methods.find((item) => item.id === methodId) ?? methods[0],
     [methods, methodId],
   );
+  const defaultName = method?.name ? `${method.name} strategy` : "";
+  const [name, setName] = useState(defaultName);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   function toggle(slug: string) {
     setSelected((current) => {
@@ -653,32 +665,21 @@ function NewStrategyPanel({
   }
 
   return (
-    <div className="cm-card">
-      <h2 className="cm-h2" style={{ fontSize: 22, marginBottom: 16 }}>
-        New strategy
+    <div className="cm-create" id="new-strategy-form">
+      <h2 className="cm-h2" style={{ fontSize: 22, marginBottom: 8 }}>
+        New {method?.name ?? ""} strategy
       </h2>
-      <div className="cm-form">
-        <label>
-          Method
-          <select
-            value={method?.id ?? ""}
-            onChange={(event) => setMethodId(event.target.value)}
-          >
-            {methods.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {methodSummary(method?.about, method?.description) ? (
-          <p className="cm-sub">{methodSummary(method?.about, method?.description)}</p>
-        ) : null}
-        <MethodAboutExtras about={method?.about} />
-
+      <p className="cm-create__method">
+        Method · {method?.name ?? "Selected method"}
+      </p>
+      <div className="cm-form" style={{ marginTop: 16 }}>
         <label>
           Name
-          <input value={name} onChange={(event) => setName(event.target.value)} />
+          <input
+            id="new-strategy-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
         </label>
 
         <div className="cm-section__head">

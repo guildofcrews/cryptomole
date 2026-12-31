@@ -861,6 +861,19 @@
 }
 .cm-choice.is-checked { border-color: var(--cm-accent); background: var(--cm-accent-tint-2); color: var(--cm-text); }
 .cm-choice-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; max-height: 256px; overflow-y: auto; }
+.cm-section--methods:focus { outline: none; }
+.cm-section--methods:focus-visible { outline: 2px solid var(--cm-accent-mid); outline-offset: 6px; }
+.cm-create {
+  scroll-margin-top: 88px;
+  background: var(--cm-surface);
+  border: 1px solid var(--cm-line-accent);
+  border-radius: var(--cm-r-card);
+  padding: 24px 28px;
+}
+.cm-create__method { margin: 0; font-size: 14px; color: var(--cm-text-3); }
+.cm-empty--action { justify-content: space-between; }
+.cm-empty__copy { display: flex; flex-direction: column; gap: 6px; }
+.cm-empty__copy p { margin: 0; }
 
 /* ---------- footer ---------- */
 .cm-footer {
