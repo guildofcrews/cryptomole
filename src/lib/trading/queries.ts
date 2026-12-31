@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
   coins,
   methodCoins,
@@ -10,6 +10,10 @@ import {
   type Trade,
 } from "@/db/schema";
 import { toNumber } from "./format";
+import {
+  METHOD_RESULTS_WINDOW_MS,
+  type MethodPickerStats,
+} from "./method-ranks";
 import { catalogueSortIndex } from "@/lib/mach/methods";
 import type { TradingDatabase } from "./db";
 import type { GoogleProfile } from "@/lib/auth/oauth";
@@ -459,6 +463,47 @@ export async function listClosedStrategyTrades(
       : null;
 
   return { trades: page.map(serializeTrade), nextCursor };
+}
+
+export async function listMethodPickerStats(
+  db: TradingDatabase,
+  now = new Date(),
+): Promise<Record<string, MethodPickerStats>> {
+  const since = new Date(now.getTime() - METHOD_RESULTS_WINDOW_MS);
+  const [followerRows, resultRows] = await Promise.all([
+    db
+      .select({
+        methodId: strategies.methodId,
+        followers: sql<number>`count(*)::int`,
+      })
+      .from(strategies)
+      .where(eq(strategies.status, "active"))
+      .groupBy(strategies.methodId),
+    db
+      .select({
+        methodId: trades.methodId,
+        totalNet: sql<string>`coalesce(sum(${trades.net}), 0)`,
+        tradeCount: sql<number>`count(*)::int`,
+      })
+      .from(trades)
+      .where(and(eq(trades.status, "closed"), gte(trades.exitTime, since)))
+      .groupBy(trades.methodId),
+  ]);
+
+  const stats: Record<string, MethodPickerStats> = {};
+  for (const row of followerRows) {
+    stats[row.methodId] = {
+      followerCount: Number(row.followers) || 0,
+      return30d: null,
+    };
+  }
+  for (const row of resultRows) {
+    const current = stats[row.methodId] ?? { followerCount: 0, return30d: null };
+    const tradeCount = Number(row.tradeCount) || 0;
+    current.return30d = tradeCount > 0 ? (toNumber(row.totalNet) ?? 0) : null;
+    stats[row.methodId] = current;
+  }
+  return stats;
 }
 
 export async function listOpenStrategyTrades(

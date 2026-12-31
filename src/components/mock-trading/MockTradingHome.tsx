@@ -12,11 +12,13 @@ import { AUTH_CHANGED_EVENT, googleSignInHref } from "@/lib/auth/header";
 import { CoinLogo } from "@/components/CoinLogo";
 import { LocalTime } from "./LocalTime";
 import { MethodAboutExtras } from "./MethodAboutExtras";
+import { MethodIcon } from "./MethodIcon";
+import { MethodsPicker } from "./MethodsPicker";
 import {
-  methodSteps,
   methodSummary,
   type MethodAbout,
 } from "@/lib/mach/about-view";
+import { waitingForTradeCopy } from "@/lib/mach/about-panel";
 
 type User = {
   id: string;
@@ -40,6 +42,8 @@ type Method = {
   description: string | null;
   about?: MethodAbout;
   coins: MethodCoin[];
+  followerCount?: number;
+  return30d?: number | null;
 };
 
 type Strategy = {
@@ -72,14 +76,32 @@ function coinMeta(methods: Method[], slug: string): MethodCoin | undefined {
   return undefined;
 }
 
+function cardUsd(net: number): string {
+  return formatUsdPnl(net).replace(/^-/, "−");
+}
+
+function cardPct(net: number): string {
+  return formatPctPnl(net).replace(/^-/, "−");
+}
+
+function pnlToneClass(net: number): string {
+  if (net > 0) return " is-up";
+  if (net < 0) return " is-down";
+  return "";
+}
+
 export function MockTradingHome({ signin }: { signin: string | null }) {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [methods, setMethods] = useState<Method[]>([]);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
+  const [newMethodId, setNewMethodId] = useState<string | null>(null);
   const [tab, setTab] = useState<"running" | "stopped">("running");
-  const [stepMethodId, setStepMethodId] = useState("lockstep");
+  const [selectedMethodId, setSelectedMethodId] = useState("lockstep");
+  const [view, setView] = useState<"popular" | "results" | "all">("popular");
+  const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState(false);
 
   async function load() {
     const methodsRes = await fetch("/api/methods");
@@ -147,12 +169,18 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
 
   const active = strategies.filter((strategy) => strategy.status === "active");
   const stopped = strategies.filter((strategy) => strategy.status === "stopped");
-  const liveAbouts = methods.some((method) => method.about?.live);
-  const stepMethod =
-    methods.find((method) => method.id === stepMethodId) ??
-    methods.find((method) => method.id === "lockstep") ??
-    methods[0];
-  const steps = methodSteps(liveAbouts ? stepMethod?.about : undefined);
+  const selectedMethodIdSafe =
+    methods.find((method) => method.id === selectedMethodId)?.id ??
+    methods.find((method) => method.id === "lockstep")?.id ??
+    methods[0]?.id ??
+    "lockstep";
+
+  function openNewStrategy(methodId?: string) {
+    setSelectedMethodId(methodId ?? selectedMethodIdSafe);
+    setNewMethodId(methodId ?? selectedMethodIdSafe);
+    setShowNew(true);
+  }
+
   async function removeStrategy(id: string) {
     const response = await fetch(`/api/strategies/${id}`, { method: "DELETE" });
     if (!response.ok) {
@@ -164,7 +192,19 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
   }
 
   return (
-    <div className="cm-main cm-main--tight">
+    <div className="cm-main cm-main--mock">
+      <aside className="cm-mach" aria-label="Powered by Mach AI">
+        {/* Mach logo is the supplied handoff asset. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img className="cm-mach__logo" src="/brand/mach-ai-logo.png" alt="Mach AI" />
+        <span className="cm-mach__label">Intelligence by Mach AI</span>
+        <span className="cm-mach__text">
+          Every method here runs as a Mach AI flow, which sends each mock trade to Crypto Mole
+          with its reasons.
+        </span>
+        <a href="https://mach.ai">Explore Mach AI →</a>
+      </aside>
+
       <header className="cm-pagehead">
         <div className="cm-pagehead__text">
           <div className="cm-eyebrow">Mock trading</div>
@@ -179,7 +219,7 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
           <button
             type="button"
             className="cm-btn cm-btn--primary"
-            onClick={() => setShowNew(true)}
+            onClick={() => openNewStrategy()}
           >
             <svg
               aria-hidden="true"
@@ -214,38 +254,21 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
       ) : null}
       {error && <div className="cm-banner cm-banner--error">{error}</div>}
 
-      {liveAbouts && methods.length > 1 ? (
-        <label className="cm-about-method">
-          Method
-          <select
-            value={stepMethod?.id ?? "lockstep"}
-            onChange={(event) => setStepMethodId(event.target.value)}
-          >
-            {methods.map((method) => (
-              <option key={method.id} value={method.id}>
-                {method.name}
-              </option>
-            ))}
-          </select>
-        </label>
+      {methods.length > 0 ? (
+        <MethodsPicker
+          methods={methods}
+          selectedId={selectedMethodIdSafe}
+          onSelect={setSelectedMethodId}
+          view={view}
+          onViewChange={setView}
+          query={query}
+          onQueryChange={setQuery}
+          expanded={expanded}
+          onExpandedChange={setExpanded}
+          signedIn={Boolean(user)}
+          onStartStrategy={openNewStrategy}
+        />
       ) : null}
-
-      <section
-        className="cm-steps"
-        aria-label={liveAbouts && stepMethod ? `How ${stepMethod.name} works` : "How Lockstep works"}
-      >
-        {steps.map((step, index) => (
-          <div key={`${step.title}-${index}`} className="cm-step">
-            <span className="cm-step__num">{String(index + 1).padStart(2, "0")}</span>
-            <div>
-              <div className="cm-step__title">{step.title}</div>
-              <p>{step.text}</p>
-            </div>
-          </div>
-        ))}
-      </section>
-
-      {liveAbouts && stepMethod ? <MethodAboutExtras about={stepMethod.about} /> : null}
 
       {user === undefined ? (
         <div className="cm-card" style={{ textAlign: "center" }}>
@@ -260,6 +283,7 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
           tab={tab}
           setTab={setTab}
           showNew={showNew}
+          newMethodId={newMethodId}
           setShowNew={setShowNew}
           onDelete={removeStrategy}
           onCreated={async () => {
@@ -268,7 +292,7 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
           }}
         />
       ) : (
-        <SignedOutView methods={methods} />
+        <SignedOutView />
       )}
 
       <p className="cm-note">
@@ -278,70 +302,22 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
   );
 }
 
-function SignedOutView({ methods }: { methods: Method[] }) {
+function SignedOutView() {
   return (
-    <>
-      <div className="cm-card">
-        <h2 className="cm-h2" style={{ fontSize: 22 }}>
-          Sign in to start a strategy
-        </h2>
-        <p className="cm-lede" style={{ marginTop: 12 }}>
-          Choose a method, name the strategy, and pick up to 10 visible coins. Open and closed mock
-          trades appear as the method makes them. Shorts are mock shorts.
-        </p>
-        <div style={{ marginTop: 20 }}>
-          <a href={googleSignInHref("/mock-trading")} className="cm-btn cm-btn--primary">
-            Sign in with Google
-          </a>
-        </div>
+    <div className="cm-card">
+      <h2 className="cm-h2" style={{ fontSize: 22 }}>
+        Sign in to start a strategy
+      </h2>
+      <p className="cm-lede" style={{ marginTop: 12 }}>
+        Choose a method, name the strategy, and pick up to 10 visible coins. Open and closed mock
+        trades appear as the method makes them. Shorts are mock shorts.
+      </p>
+      <div style={{ marginTop: 20 }}>
+        <a href={googleSignInHref("/mock-trading")} className="cm-btn cm-btn--primary">
+          Sign in with Google
+        </a>
       </div>
-
-      {methods.map((method) => (
-        <section key={method.id} className="cm-section">
-          <div className="cm-section__head">
-            <div className="cm-section__title">
-              <h2 className="cm-h2">{method.name} overview</h2>
-            </div>
-            <span className="cm-sub">{method.coins.length} visible coins</span>
-          </div>
-          {methodSummary(method.about, method.description) ? (
-            <p className="cm-sub">{methodSummary(method.about, method.description)}</p>
-          ) : null}
-          <MethodAboutExtras about={method.about} />
-          {method.coins.length === 0 ? (
-            <div className="cm-empty">Visible coins will appear here once the method is loaded.</div>
-          ) : (
-            <div className="cm-coin-grid">
-              {method.coins.map((coin) => {
-                const statusLabel = coinStatusLabel(coin.status);
-                return (
-                  <Link key={coin.slug} href={`/coin/${coin.slug}`} className="cm-coin-tile">
-                    <span className="cm-coin__top">
-                      <span className="cm-coin__id">
-                        <CoinLogo
-                          slug={coin.slug}
-                          ticker={coin.ticker ?? coin.symbol}
-                          size="md"
-                        />
-                        <span className="cm-coin__name">{coin.name ?? coin.slug}</span>
-                      </span>
-                    </span>
-                    <span className="cm-sub">
-                      {coin.ticker ?? coin.symbol}
-                      {statusLabel ? ` · ${statusLabel}` : ""}
-                    </span>
-                  </Link>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      ))}
-
-      {methods.length === 0 && (
-        <div className="cm-empty">Method results will show here when a method is available.</div>
-      )}
-    </>
+    </div>
   );
 }
 
@@ -352,6 +328,7 @@ function SignedInView({
   tab,
   setTab,
   showNew,
+  newMethodId,
   setShowNew,
   onDelete,
   onCreated,
@@ -362,6 +339,7 @@ function SignedInView({
   tab: "running" | "stopped";
   setTab: (value: "running" | "stopped") => void;
   showNew: boolean;
+  newMethodId: string | null;
   setShowNew: (value: boolean) => void;
   onDelete: (id: string) => Promise<void>;
   onCreated: () => Promise<void>;
@@ -371,7 +349,13 @@ function SignedInView({
   return (
     <>
       {showNew && (
-        <NewStrategyPanel methods={methods} onCancel={() => setShowNew(false)} onCreated={onCreated} />
+        <NewStrategyPanel
+          key={newMethodId ?? "new"}
+          methods={methods}
+          initialMethodId={newMethodId}
+          onCancel={() => setShowNew(false)}
+          onCreated={onCreated}
+        />
       )}
 
       <section className="cm-section">
@@ -489,62 +473,43 @@ function StrategyCard({ strategy, methods }: { strategy: Strategy; methods: Meth
   const winRate = formatWinRate(strategy.totals.winRate);
   const lastTradeEmpty = !strategy.totals.lastTradeAt;
   const method = methods.find((item) => item.id === strategy.methodId);
-  const liveSummary = method?.about?.live ? methodSummary(method.about, method.description) : "";
+  const description = methodSummary(method?.about, method?.description ?? null);
 
   return (
     <Link href={`/mock-trading/${strategy.id}`} className="cm-strategy">
       <div className="cm-strategy__top">
-        <div className="cm-strategy__id">
-          <span className="cm-strategy__icon">
-            <svg
-              aria-hidden="true"
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M3 16c4 0 4-8 8-8s4 8 10 8" />
-              <path d="M3 8c4 0 4 8 8 8" />
-            </svg>
-          </span>
-          <div>
-            <div className="cm-strategy__name">
-              <h3>{strategy.name}</h3>
-              <span className="cm-status">
-                <span className="cm-dot" />
-                RUNNING
-              </span>
-            </div>
-            <div className="cm-strategy__meta">
-              Method · {strategy.methodName}
-              {strategy.coins.map((coin) => {
-                const meta = coinMeta(methods, coin.slug);
-                const ticker = meta?.ticker ?? meta?.symbol ?? coin.slug;
-                const label = (meta?.name ?? ticker).toLowerCase();
-                return (
-                  <span key={coin.slug} className="cm-coinpill">
-                    <CoinLogo slug={coin.slug} ticker={ticker} size="xs" />
-                    {label}
-                    {coinStatusLabel(coin.status) ? ` · ${coin.status}` : ""}
-                  </span>
-                );
-              })}
-            </div>
-            {liveSummary ? (
-              <p className="cm-sub" style={{ marginTop: 8 }}>
-                {liveSummary}
-              </p>
-            ) : null}
+        <span className="cm-strategy__icon">
+          <MethodIcon methodId={strategy.methodId} size={22} />
+        </span>
+        <div className="cm-strategy__body">
+          <div className="cm-strategy__name">
+            <h3>{strategy.name}</h3>
+            <span className="cm-status">
+              <span className="cm-dot" />
+              RUNNING
+            </span>
           </div>
+          <div className="cm-strategy__meta">
+            Method · {strategy.methodName}
+            {strategy.coins.map((coin) => {
+              const meta = coinMeta(methods, coin.slug);
+              const ticker = meta?.ticker ?? meta?.symbol ?? coin.slug;
+              const label = (meta?.name ?? ticker).toLowerCase();
+              return (
+                <span key={coin.slug} className="cm-coinpill">
+                  <CoinLogo slug={coin.slug} ticker={ticker} size="xs" />
+                  {label}
+                  {coinStatusLabel(coin.status) ? ` · ${coin.status}` : ""}
+                </span>
+              );
+            })}
+          </div>
+          {description ? <p className="cm-strategy__desc">{description}</p> : null}
         </div>
-        <div className="cm-strategy__pnl">
-          <b>{formatUsdPnl(strategy.totals.totalNet)}</b>
+        <div className={`cm-strategy__pnl${pnlToneClass(strategy.totals.totalNet)}`}>
+          <b>{cardUsd(strategy.totals.totalNet)}</b>
           <span>
-            {formatPctPnl(strategy.totals.totalNet)} · after fees
+            {cardPct(strategy.totals.totalNet)} · after fees
           </span>
         </div>
       </div>
@@ -573,7 +538,7 @@ function StrategyCard({ strategy, methods }: { strategy: Strategy; methods: Meth
       <div className="cm-strategy__foot">
         <span>
           {strategy.totals.trades === 0
-            ? "Waiting for the first divergence. Trades will appear here as they open."
+            ? waitingForTradeCopy(strategy.methodId)
             : `${strategy.totals.trades} trade${strategy.totals.trades === 1 ? "" : "s"} recorded.`}
         </span>
         <span>View strategy →</span>
@@ -591,52 +556,41 @@ function StoppedStrategyCard({
   methods: Method[];
   onDelete: (id: string) => Promise<void>;
 }) {
+  const method = methods.find((item) => item.id === strategy.methodId);
+  const description = methodSummary(method?.about, method?.description ?? null);
+
   return (
     <div className="cm-strategy">
       <div className="cm-strategy__top">
-        <div className="cm-strategy__id">
-          <span className="cm-strategy__icon">
-            <svg
-              aria-hidden="true"
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M3 16c4 0 4-8 8-8s4 8 10 8" />
-              <path d="M3 8c4 0 4 8 8 8" />
-            </svg>
-          </span>
-          <div>
-            <div className="cm-strategy__name">
-              <h3>{strategy.name}</h3>
-              <span className="cm-status cm-status--stopped">
-                <span className="cm-dot" />
-                STOPPED
-              </span>
-            </div>
-            <div className="cm-strategy__meta">
-              Method · {strategy.methodName}
-              {strategy.coins.map((coin) => {
-                const meta = coinMeta(methods, coin.slug);
-                const ticker = meta?.ticker ?? meta?.symbol ?? coin.slug;
-                return (
-                  <span key={coin.slug} className="cm-coinpill">
-                    <CoinLogo slug={coin.slug} ticker={ticker} size="xs" />
-                    {(meta?.name ?? ticker).toLowerCase()}
-                  </span>
-                );
-              })}
-            </div>
+        <span className="cm-strategy__icon">
+          <MethodIcon methodId={strategy.methodId} size={22} />
+        </span>
+        <div className="cm-strategy__body">
+          <div className="cm-strategy__name">
+            <h3>{strategy.name}</h3>
+            <span className="cm-status cm-status--stopped">
+              <span className="cm-dot" />
+              STOPPED
+            </span>
           </div>
+          <div className="cm-strategy__meta">
+            Method · {strategy.methodName}
+            {strategy.coins.map((coin) => {
+              const meta = coinMeta(methods, coin.slug);
+              const ticker = meta?.ticker ?? meta?.symbol ?? coin.slug;
+              return (
+                <span key={coin.slug} className="cm-coinpill">
+                  <CoinLogo slug={coin.slug} ticker={ticker} size="xs" />
+                  {(meta?.name ?? ticker).toLowerCase()}
+                </span>
+              );
+            })}
+          </div>
+          {description ? <p className="cm-strategy__desc">{description}</p> : null}
         </div>
-        <div className="cm-strategy__pnl">
-          <b>{formatUsdPnl(strategy.totals.totalNet)}</b>
-          <span>{formatPctPnl(strategy.totals.totalNet)} · after fees</span>
+        <div className={`cm-strategy__pnl${pnlToneClass(strategy.totals.totalNet)}`}>
+          <b>{cardUsd(strategy.totals.totalNet)}</b>
+          <span>{cardPct(strategy.totals.totalNet)} · after fees</span>
         </div>
       </div>
       <div className="cm-strategy__foot">
@@ -651,15 +605,19 @@ function StoppedStrategyCard({
 
 function NewStrategyPanel({
   methods,
+  initialMethodId,
   onCancel,
   onCreated,
 }: {
   methods: Method[];
+  initialMethodId: string | null;
   onCancel: () => void;
   onCreated: () => Promise<void>;
 }) {
-  const [methodId, setMethodId] = useState(methods[0]?.id ?? "");
-  const [name, setName] = useState(methods[0]?.name ? `${methods[0].name} strategy` : "");
+  const startMethod =
+    methods.find((item) => item.id === initialMethodId) ?? methods[0];
+  const [methodId, setMethodId] = useState(startMethod?.id ?? "");
+  const [name, setName] = useState(startMethod?.name ? `${startMethod.name} strategy` : "");
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
