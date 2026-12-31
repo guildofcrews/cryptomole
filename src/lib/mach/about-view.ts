@@ -24,7 +24,11 @@ export function methodSummary(
   return about?.summary || description || "";
 }
 
-export function methodSteps(about: MethodAbout | undefined): MethodAboutStep[] {
+export function methodSteps(
+  about: MethodAbout | undefined,
+  methodId?: string,
+): MethodAboutStep[] {
   if (about?.live && about.steps.length >= 2) return about.steps.slice(0, 4);
-  return LOCKSTEP_FALLBACK_STEPS;
+  if (!methodId || methodId === "lockstep") return LOCKSTEP_FALLBACK_STEPS;
+  return [];
 }
