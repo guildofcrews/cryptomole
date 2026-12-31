@@ -15,6 +15,7 @@ import {
   webhookEvents,
 } from "../../../../db/schema";
 import { LOCKSTEP_FLOW_ID } from "../../../../lib/mach/constants";
+import { TA_METHODS } from "../../../../lib/mach/methods";
 import type { MachDatabase } from "../../../../lib/mach/db";
 import { handleReconcile } from "./route";
 
@@ -99,6 +100,9 @@ function statusRecord(overrides: Record<string, unknown> = {}) {
 function mockMach(records: {
   trades?: Record<string, unknown>[];
   coin_status?: Record<string, unknown>[];
+  views?: Record<string, unknown>[];
+  flowStatus?: number;
+  missingCollections?: string[];
 }) {
   const calls: { method: string; url: string; authorization: string | null }[] = [];
 
@@ -120,7 +124,7 @@ function mockMach(records: {
     assert.equal(authorization, `Bearer ${ACCESS_TOKEN}`);
     const parsed = new URL(url);
 
-    if (parsed.pathname === `/v1/flows/${LOCKSTEP_FLOW_ID}`) {
+    if (parsed.pathname === `/v1/flows/${LOCKSTEP_FLOW_ID}` && (records.flowStatus ?? 200) === 200) {
       return jsonResponse(200, {
         events: [
           { type: "trade.closed", collection: "trades" },
@@ -133,6 +137,9 @@ function mockMach(records: {
     if (tradeMatch) {
       assert.ok(parsed.searchParams.get("updatedSince"));
       assert.equal(parsed.searchParams.get("sort"), "_updatedAt");
+      if (records.missingCollections?.includes("trades")) {
+        return jsonResponse(404, { error: { code: "not_found", message: url } });
+      }
       return jsonResponse(200, { records: records.trades ?? [] });
     }
 
@@ -140,7 +147,18 @@ function mockMach(records: {
       /^\/v1\/subscriptions\/(\d+)\/records\/coin_status$/,
     );
     if (statusMatch) {
+      if (records.missingCollections?.includes("coin_status")) {
+        return jsonResponse(404, { error: { code: "not_found", message: url } });
+      }
       return jsonResponse(200, { records: records.coin_status ?? [] });
+    }
+
+    const viewsMatch = parsed.pathname.match(/^\/v1\/subscriptions\/(\d+)\/records\/views$/);
+    if (viewsMatch) {
+      if (records.missingCollections?.includes("views")) {
+        return jsonResponse(404, { error: { code: "not_found", message: url } });
+      }
+      return jsonResponse(200, { records: records.views ?? [] });
     }
 
     return jsonResponse(404, { error: { code: "not_found", message: url } });
@@ -250,6 +268,7 @@ describe("GET /api/cron/reconcile", () => {
     const first = await get({ fetchImpl: mach.fetchImpl });
     assert.equal(first.response.status, 200);
     assert.equal(first.payload.ok, true);
+    assert.deepEqual(first.payload.summary, { ok: 1, skipped: 0, error: 0 });
 
     const [trade] = await db.select().from(trades);
     assert.equal(trade.status, "closed");
@@ -333,5 +352,68 @@ describe("GET /api/cron/reconcile", () => {
       remaining.map((row) => row.id),
       ["evt_recent"],
     );
+  });
+
+  it("keeps reconciling Lockstep trades when flow lookup 404s and a TA collection is missing", async () => {
+    const ema = TA_METHODS[0];
+    await db.insert(methods).values({
+      id: ema.id,
+      machFlowId: ema.flowId,
+      name: ema.name,
+      description: ema.description,
+      subscriptionModel: ema.subscriptionModel,
+      visible: true,
+    });
+    await db.insert(methodSubscriptions).values({
+      machSubscriptionId: 209,
+      methodId: ema.id,
+      externalRef: "ema-trend/group-1",
+      settings: { coins: ["SOLUSDT"], stake: 1000, sides: "both" },
+      status: "active",
+      createdAt: new Date("2026-12-30T00:00:00Z"),
+    });
+
+    const mach = mockMach({
+      flowStatus: 404,
+      trades: [closedRecord()],
+      views: [],
+      missingCollections: ["coin_status"],
+    });
+    const { response, payload } = await get({ fetchImpl: mach.fetchImpl });
+    assert.equal(response.status, 200);
+    assert.equal(payload.ok, true);
+    assert.equal(payload.subscriptions, 2);
+    assert.deepEqual(payload.summary, { ok: 1, skipped: 1, error: 0 });
+    assert.equal((payload.results as { subscriptionId: number }[]).length, 2);
+
+    const stored = await db.select().from(trades);
+    assert.equal(stored.length, 2);
+    assert.deepEqual(
+      stored.map((row) => row.machSubscriptionId).sort((a, b) => a - b),
+      [201, 209],
+    );
+    assert.equal(
+      stored.every((row) => row.status === "closed"),
+      true,
+    );
+
+    const requested = mach.calls.map((call) => new URL(call.url).pathname);
+    assert.equal(
+      requested.includes("/v1/subscriptions/209/records/coin_status"),
+      false,
+    );
+    assert.equal(requested.includes("/v1/subscriptions/209/records/trades"), true);
+    assert.equal(requested.includes("/v1/subscriptions/209/records/views"), true);
+    assert.equal(requested.includes("/v1/subscriptions/201/records/trades"), true);
+    assert.equal(requested.includes("/v1/subscriptions/201/records/coin_status"), true);
+
+    const replay = mockMach({
+      flowStatus: 404,
+      trades: [closedRecord()],
+      views: [],
+    });
+    const second = await get({ fetchImpl: replay.fetchImpl });
+    assert.equal(second.response.status, 200);
+    assert.equal((await db.select().from(trades)).length, 2);
   });
 });
