@@ -66,6 +66,61 @@ export function parseDefItem(
   return { term: match[1], tag: match[2] ?? null, text: match[3] };
 }
 
+export type AboutTerm = { term: string; tag: string | null; text: string };
+
+export type AboutTabDisplay =
+  | { kind: "prose"; paragraphs: string[]; rest: SafeMarkdownBlock[] }
+  | { kind: "rules"; items: string[]; rest: SafeMarkdownBlock[] }
+  | { kind: "terms"; terms: AboutTerm[]; rest: SafeMarkdownBlock[] }
+  | { kind: "blocks"; blocks: SafeMarkdownBlock[] };
+
+function listItems(blocks: SafeMarkdownBlock[]): string[] {
+  return blocks.flatMap((block) => (block.type === "list" ? block.items : []));
+}
+
+function withoutLists(blocks: SafeMarkdownBlock[]): SafeMarkdownBlock[] {
+  return blocks.filter((block) => block.type !== "list");
+}
+
+/** Map a how-it-works tab onto the paragraph, rule, or term display. */
+export function aboutTabDisplay(tab: AboutTab): AboutTabDisplay {
+  const items = listItems(tab.blocks);
+  const paragraphs = tab.blocks
+    .filter((block): block is Extract<SafeMarkdownBlock, { type: "paragraph" }> => block.type === "paragraph")
+    .map((block) => block.text);
+
+  if (tab.id === "run" && paragraphs.length > 0) {
+    return {
+      kind: "prose",
+      paragraphs,
+      rest: tab.blocks.filter((block) => block.type !== "paragraph"),
+    };
+  }
+
+  if (tab.id === "dec" && items.length > 0) {
+    return { kind: "rules", items, rest: withoutLists(tab.blocks) };
+  }
+
+  if (tab.id === "calc" || tab.id === "set") {
+    const terms = items.map(parseDefItem);
+    if (items.length > 0 && terms.every((term) => term !== null)) {
+      return {
+        kind: "terms",
+        terms: terms.filter((term): term is AboutTerm => term !== null),
+        rest: withoutLists(tab.blocks),
+      };
+    }
+  }
+
+  if (paragraphs.length > 0 && items.length === 0) {
+    return { kind: "prose", paragraphs, rest: tab.blocks.filter((block) => block.type !== "paragraph") };
+  }
+  if (items.length > 0 && paragraphs.length === 0) {
+    return { kind: "rules", items, rest: withoutLists(tab.blocks) };
+  }
+  return { kind: "blocks", blocks: tab.blocks };
+}
+
 function aboutText(about: MethodAbout | undefined): string {
   if (!about) return "";
   return [about.summary, ...about.steps.flatMap((step) => [step.title, step.text]), about.details ?? ""]

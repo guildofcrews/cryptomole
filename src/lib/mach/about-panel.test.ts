@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { aboutGlance, aboutTabs, parseDefItem, waitingForTradeCopy } from "./about-panel";
+import { aboutGlance, aboutTabDisplay, aboutTabs, parseDefItem, waitingForTradeCopy } from "./about-panel";
 import type { MethodAbout } from "./about-view";
 
 const rsiAbout: MethodAbout = {
@@ -80,6 +80,47 @@ describe("method about panel mapping", () => {
       ),
       [],
     );
+  });
+
+  it("maps how-it-works tabs onto paragraph, rule, and term displays", () => {
+    const tabs = aboutTabs(rsiAbout);
+    const run = aboutTabDisplay(tabs[0]!);
+    const calc = aboutTabDisplay(tabs[1]!);
+    const dec = aboutTabDisplay(tabs[2]!);
+    const set = aboutTabDisplay(tabs[3]!);
+    assert.equal(run.kind, "prose");
+    assert.equal(calc.kind, "terms");
+    assert.equal(dec.kind, "rules");
+    assert.equal(set.kind, "terms");
+    if (calc.kind === "terms") {
+      assert.equal(calc.terms[0]?.term, "RSI");
+      assert.equal(calc.terms[0]?.tag, "relative strength index, 14 hours");
+    }
+    if (dec.kind === "rules") {
+      assert.match(dec.items[1] ?? "", /1\.5 ATR/);
+      assert.equal(dec.items[1]?.includes("**"), false);
+    }
+  });
+
+  it("keeps a settings paragraph that is not a term card", () => {
+    const tabs = aboutTabs({
+      ...rsiAbout,
+      details: `${rsiAbout.details}\nThe thresholds are fixed by the flow's developer.\n`,
+    });
+    const set = aboutTabDisplay(tabs.find((tab) => tab.id === "set")!);
+    assert.equal(set.kind, "terms");
+    if (set.kind === "terms") {
+      assert.equal(set.rest[0]?.type, "paragraph");
+    }
+  });
+
+  it("falls back when calculation lines are not term definitions", () => {
+    const display = aboutTabDisplay({
+      id: "calc",
+      label: "Calculations",
+      blocks: [{ type: "list", items: ["Hourly move from the last close."] }],
+    });
+    assert.equal(display.kind, "rules");
   });
 
   it("parses calculation list items without inventing labels", () => {
