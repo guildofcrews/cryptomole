@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   coinStatusLabel,
   formatPctPnl,
@@ -13,6 +13,7 @@ import { CoinLogo } from "@/components/CoinLogo";
 import { LocalTime } from "./LocalTime";
 import { MethodIcon } from "./MethodIcon";
 import { MethodsPicker } from "./MethodsPicker";
+import { NewStrategyForm } from "./NewStrategyForm";
 import {
   methodSummary,
   type MethodAbout,
@@ -187,8 +188,7 @@ export function MockTradingHome({ signin }: { signin: string | null }) {
     window.setTimeout(() => {
       const form = document.getElementById("new-strategy-form");
       form?.scrollIntoView({ behavior: "smooth", block: "start" });
-      const name = document.getElementById("new-strategy-name");
-      if (name instanceof HTMLInputElement) name.focus({ preventScroll: true });
+      if (form instanceof HTMLElement) form.focus({ preventScroll: true });
     }, 40);
   }
 
@@ -618,101 +618,3 @@ function StoppedStrategyCard({
   );
 }
 
-function NewStrategyForm({
-  methods,
-  methodId,
-  onCancel,
-  onCreated,
-}: {
-  methods: Method[];
-  methodId: string;
-  onCancel: () => void;
-  onCreated: () => Promise<void>;
-}) {
-  const method = useMemo(
-    () => methods.find((item) => item.id === methodId) ?? methods[0],
-    [methods, methodId],
-  );
-  const defaultName = method?.name ? `${method.name} strategy` : "";
-  const [name, setName] = useState(defaultName);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  function toggle(slug: string) {
-    setSelected((current) => {
-      if (current.includes(slug)) return current.filter((item) => item !== slug);
-      if (current.length >= 10) return current;
-      return [...current, slug];
-    });
-  }
-
-  async function submit() {
-    setSaving(true);
-    setError(null);
-    const response = await fetch("/api/strategies", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ methodId: method?.id, name, coins: selected }),
-    });
-    const json = (await response.json()) as { error?: string };
-    setSaving(false);
-    if (!response.ok) {
-      setError(json.error ?? "Could not start strategy");
-      return;
-    }
-    await onCreated();
-  }
-
-  return (
-    <div className="cm-create" id="new-strategy-form">
-      <h2 className="cm-h2" style={{ fontSize: 22, marginBottom: 8 }}>
-        New {method?.name ?? ""} strategy
-      </h2>
-      <p className="cm-create__method">
-        Method · {method?.name ?? "Selected method"}
-      </p>
-      <div className="cm-form" style={{ marginTop: 16 }}>
-        <label>
-          Name
-          <input
-            id="new-strategy-name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </label>
-
-        <div className="cm-section__head">
-          <label>Coins (up to 10)</label>
-          <span className="cm-sub">{selected.length}/10</span>
-        </div>
-        <div className="cm-choice-grid">
-          {(method?.coins ?? []).map((coin) => {
-            const checked = selected.includes(coin.slug);
-            return (
-              <label key={coin.slug} className={`cm-choice${checked ? " is-checked" : ""}`}>
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() => toggle(coin.slug)}
-                />
-                <CoinLogo slug={coin.slug} ticker={coin.ticker ?? coin.symbol} size="xs" />
-                <span>{coin.name ?? coin.slug}</span>
-              </label>
-            );
-          })}
-        </div>
-
-        {error && <p className="cm-banner cm-banner--error">{error}</p>}
-        <div style={{ display: "flex", gap: 8 }}>
-          <button type="button" className="cm-btn cm-btn--primary" disabled={saving} onClick={() => void submit()}>
-            Start
-          </button>
-          <button type="button" className="cm-btn" onClick={onCancel}>
-            Cancel
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}

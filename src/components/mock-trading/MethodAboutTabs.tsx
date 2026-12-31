@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { parseDefItem, type AboutTab } from "@/lib/mach/about-panel";
+import { aboutTabDisplay, type AboutTab } from "@/lib/mach/about-panel";
 import { renderInlineMarkdown, type SafeMarkdownBlock } from "@/lib/safe-markdown";
 
 function Inline({ text }: { text: string }) {
@@ -14,87 +14,122 @@ function Inline({ text }: { text: string }) {
   );
 }
 
-function TabBlocks({ tab }: { tab: AboutTab }) {
-  if (tab.id === "calc" || tab.id === "set") {
-    const items = tab.blocks.flatMap((block) => (block.type === "list" ? block.items : []));
-    const defs = items.map(parseDefItem);
-    if (items.length > 0 && defs.every(Boolean)) {
-      const extras = tab.blocks.filter((block) => block.type !== "list");
-      return (
-        <>
-          <div className={`cm-defs${tab.id === "calc" ? " cm-defs--2" : ""}`}>
-            {defs.map((item) =>
-              item ? (
-                <div key={item.term} className="cm-def">
-                  <div className="cm-def__head">
-                    <span className="cm-def__term">{item.term}</span>
-                    {item.tag ? <span className="cm-def__tag">{item.tag}</span> : null}
-                  </div>
-                  <p>
-                    <Inline text={item.text} />
-                  </p>
-                </div>
-              ) : null,
-            )}
-          </div>
-          {extras.map((block, index) => (
-            <Block key={index} block={block} />
-          ))}
-        </>
-      );
-    }
-  }
+function Prose({ paragraphs }: { paragraphs: string[] }) {
+  return (
+    <div className="mmt-prose">
+      <span className="mmt-prose__icon">
+        <svg
+          className="mmt-i"
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 7.5V12l3 2" />
+        </svg>
+      </span>
+      <div>
+        {paragraphs.map((paragraph) => (
+          <p key={paragraph}>
+            <Inline text={paragraph} />
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}
 
-  if (tab.id === "dec") {
-    const items = tab.blocks.flatMap((block) => (block.type === "list" ? block.items : []));
-    if (items.length > 0) {
-      return (
-        <>
-          {items.map((item) => (
-            <div key={item} className="cm-rule">
-              <span className="cm-rule__text">
-                <Inline text={item} />
-              </span>
-            </div>
-          ))}
-        </>
-      );
-    }
-  }
+function Rules({ items }: { items: string[] }) {
+  return (
+    <ol className="mmt-rules">
+      {items.map((item) => (
+        <li key={item}>
+          <span>
+            <Inline text={item} />
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
+function Terms({
+  terms,
+}: {
+  terms: { term: string; tag: string | null; text: string }[];
+}) {
+  return (
+    <dl className="mmt-terms">
+      {terms.map((item) => (
+        <div key={item.term} className="mmt-term">
+          <dt>
+            {item.term}
+            {item.tag ? <span className="mmt-term__sub">{item.tag}</span> : null}
+          </dt>
+          <dd>
+            <Inline text={item.text} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function FallbackBlocks({ blocks }: { blocks: SafeMarkdownBlock[] }) {
   return (
     <>
-      {tab.blocks.map((block, index) => (
-        <Block key={index} block={block} />
-      ))}
+      {blocks.map((block, index) => {
+        if (block.type === "heading") {
+          return (
+            <h3 key={index} className="cm-about-details__heading">
+              <Inline text={block.text} />
+            </h3>
+          );
+        }
+        if (block.type === "list") {
+          return <Rules key={index} items={block.items} />;
+        }
+        return (
+          <p key={index}>
+            <Inline text={block.text} />
+          </p>
+        );
+      })}
     </>
   );
 }
 
-function Block({ block }: { block: SafeMarkdownBlock }) {
-  if (block.type === "heading") {
+function TabBody({ tab }: { tab: AboutTab }) {
+  const display = aboutTabDisplay(tab);
+  if (display.kind === "prose") {
     return (
-      <h3 className="cm-about-details__heading">
-        <Inline text={block.text} />
-      </h3>
+      <>
+        <Prose paragraphs={display.paragraphs} />
+        {display.rest.length > 0 ? <FallbackBlocks blocks={display.rest} /> : null}
+      </>
     );
   }
-  if (block.type === "list") {
+  if (display.kind === "rules") {
     return (
-      <ul>
-        {block.items.map((item, index) => (
-          <li key={index}>
-            <Inline text={item} />
-          </li>
-        ))}
-      </ul>
+      <>
+        <Rules items={display.items} />
+        {display.rest.length > 0 ? <FallbackBlocks blocks={display.rest} /> : null}
+      </>
     );
   }
-  return (
-    <p>
-      <Inline text={block.text} />
-    </p>
-  );
+  if (display.kind === "terms") {
+    return (
+      <>
+        <Terms terms={display.terms} />
+        {display.rest.length > 0 ? <FallbackBlocks blocks={display.rest} /> : null}
+      </>
+    );
+  }
+  return <FallbackBlocks blocks={display.blocks} />;
 }
 
 export function MethodAboutTabs({ tabs }: { tabs: AboutTab[] }) {
@@ -122,7 +157,7 @@ export function MethodAboutTabs({ tabs }: { tabs: AboutTab[] }) {
         </div>
       </div>
       <div className="cm-tabpanel" role="tabpanel">
-        <TabBlocks tab={current} />
+        <TabBody tab={current} />
       </div>
     </div>
   );
